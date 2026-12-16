@@ -26,8 +26,9 @@ import { AccountModal } from './components/AccountModal.tsx';
 import { UserProfileView } from './components/UserProfileView.tsx';
 import { OnboardingModal } from './components/OnboardingModal.tsx';
 import { MediaImage } from './components/MediaImage.tsx';
+import { MessagesView } from './components/MessagesView.tsx';
 
-type SectionId = 'feed' | 'discover' | 'wardrobe' | 'ai-stylist' | 'marketplace' | 'profile';
+type SectionId = 'feed' | 'discover' | 'wardrobe' | 'ai-stylist' | 'marketplace' | 'messages' | 'profile';
 type Portal = 'creator' | 'brand' | 'stylists' | 'community' | 'messages' | 'admin';
 
 interface NavEntry {
@@ -137,7 +138,7 @@ export default function App() {
       return;
     }
     setMessageRecipientId(userId);
-    openPortal('messages');
+    go('messages');
   };
 
   const handleCreate = () => {
@@ -150,20 +151,20 @@ export default function App() {
   };
 
   const ownProfile = () => openUserProfile(currentUser?.username || 'ananyamehta');
-  const onMessages = section === 'marketplace' && marketplacePortal === 'messages';
+  const onMessages = section === 'messages';
   const onOwnProfile = section === 'profile' && viewedUsername === (currentUser?.username || 'ananyamehta');
 
   const primaryNav: NavEntry[] = [
     { key: 'home', label: 'Home', icon: Home, active: section === 'feed', onClick: () => go('feed') },
     { key: 'explore', label: 'Explore', icon: Compass, active: section === 'discover', onClick: () => go('discover') },
     { key: 'stylist', label: 'AI Stylist', icon: Sparkles, active: section === 'ai-stylist', onClick: () => go('ai-stylist') },
-    { key: 'messages', label: 'Messages', icon: MessageCircle, active: onMessages, onClick: () => openPortal('messages') },
+    { key: 'messages', label: 'Messages', icon: MessageCircle, active: onMessages, onClick: () => go('messages') },
     { key: 'wardrobe', label: 'Wardrobe', icon: Shirt, active: section === 'wardrobe', onClick: () => go('wardrobe') },
     {
       key: 'market',
       label: 'Marketplace',
       icon: ShoppingBag,
-      active: section === 'marketplace' && !onMessages,
+      active: section === 'marketplace',
       onClick: () => openPortal('creator'),
     },
     { key: 'create', label: 'Create', icon: PlusSquare, active: false, onClick: handleCreate },
@@ -172,7 +173,7 @@ export default function App() {
   const avatar = (size: string, ring: boolean) =>
     currentUser ? (
       <span
-        className={`${size} rounded-full overflow-hidden shrink-0 bg-neutral-200 dark:bg-neutral-800 ${
+        className={`${size} inline-block rounded-full overflow-hidden shrink-0 bg-neutral-200 dark:bg-neutral-800 ${
           ring ? 'ring-2 ring-offset-2 ring-neutral-900 dark:ring-white ring-offset-white dark:ring-offset-black' : ''
         }`}
       >
@@ -181,6 +182,7 @@ export default function App() {
           alt={currentUser.displayName}
           className="w-full h-full object-cover"
           fallbackLabel={currentUser.displayName[0]}
+          variant="avatar"
         />
       </span>
     ) : (
@@ -312,7 +314,7 @@ export default function App() {
           <button type="button" onClick={() => setDarkMode((d) => !d)} aria-label="Switch appearance">
             {darkMode ? <Sun className="w-6 h-6" strokeWidth={1.8} /> : <Moon className="w-6 h-6" strokeWidth={1.8} />}
           </button>
-          <button type="button" onClick={() => openPortal('messages')} aria-label="Messages">
+          <button type="button" onClick={() => go('messages')} aria-label="Messages">
             <MessageCircle className="w-6 h-6" strokeWidth={onMessages ? 2.6 : 1.8} />
           </button>
           {currentUser ? (
@@ -340,8 +342,8 @@ export default function App() {
 
         <main
           className={`mx-auto w-full ${
-            section === 'feed' ? 'max-w-[1010px]' : 'max-w-[975px]'
-          } px-0 sm:px-4 lg:px-6 py-4 sm:py-8`}
+            section === 'feed' ? 'max-w-[1010px]' : section === 'messages' ? 'max-w-[1100px]' : 'max-w-[975px]'
+          } ${section === 'messages' ? 'px-0 md:px-4 py-0 md:py-8' : 'px-0 sm:px-4 lg:px-6 py-4 sm:py-8'}`}
         >
           {section === 'feed' && (
             <FeedView
@@ -354,7 +356,17 @@ export default function App() {
             />
           )}
 
-          {section !== 'feed' && (
+          {section === 'messages' && (
+            <MessagesView
+              currentUser={currentUser}
+              onRequireSignIn={handleSignIn}
+              onSelectUsername={openUserProfile}
+              initialRecipientId={messageRecipientId}
+              onClearInitialRecipient={() => setMessageRecipientId(null)}
+            />
+          )}
+
+          {section !== 'feed' && section !== 'messages' && (
             <div className="px-4 sm:px-0">
               {section === 'discover' && (
                 <DiscoverView currentUser={currentUser} onRequireSignIn={handleSignIn} onSelectUsername={openUserProfile} />
@@ -371,8 +383,6 @@ export default function App() {
                   onRequireSignIn={handleSignIn}
                   onSelectUsername={openUserProfile}
                   initialPortal={marketplacePortal}
-                  initialMessageRecipientId={messageRecipientId}
-                  onClearInitialRecipient={() => setMessageRecipientId(null)}
                 />
               )}
 

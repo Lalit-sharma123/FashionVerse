@@ -22,6 +22,7 @@ import {
 import { authFetch, optionalAuthFetch } from '../lib/firebase.ts';
 import type { FeedPost, Product, UserProfile } from '../types/fashionverse.ts';
 import { MediaImage } from './MediaImage.tsx';
+import { StoriesBar } from './Stories.tsx';
 
 interface FeedViewProps {
   currentUser: UserProfile | null;
@@ -576,59 +577,7 @@ export function FeedView({
     <div className="flex justify-center gap-16">
       {/* Main column */}
       <div className="w-full max-w-[630px] min-w-0">
-        {/* Stories row: creators to discover */}
-        <div className="flex gap-4 overflow-x-auto px-4 sm:px-0 pb-4 mb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {currentUser && (
-            <button
-              type="button"
-              onClick={() => setComposerOpen(true)}
-              className="flex flex-col items-center gap-1.5 w-[72px] shrink-0"
-            >
-              <span className="relative w-[66px] h-[66px] rounded-full p-[3px]">
-                <span className="block w-full h-full rounded-full overflow-hidden bg-neutral-200 dark:bg-neutral-800">
-                  <MediaImage
-                    src={currentUser.avatarUrl}
-                    alt={currentUser.displayName}
-                    className="w-full h-full object-cover"
-                    fallbackLabel={currentUser.displayName[0]}
-                  />
-                </span>
-                <span className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-full bg-violet-600 text-white flex items-center justify-center ring-2 ring-white dark:ring-black">
-                  <Plus className="w-3.5 h-3.5" strokeWidth={3} />
-                </span>
-              </span>
-              <span className="text-xs text-neutral-500 truncate w-full text-center">Your look</span>
-            </button>
-          )}
-          {recommendedCreators.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => onSelectUsername(c.username)}
-              className="flex flex-col items-center gap-1.5 w-[72px] shrink-0"
-            >
-              <span
-                className={`w-[66px] h-[66px] rounded-full p-[2.5px] ${
-                  c.isFollowing
-                    ? 'bg-neutral-300 dark:bg-neutral-700'
-                    : 'bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-600'
-                }`}
-              >
-                <span className="block w-full h-full rounded-full p-[2.5px] bg-white dark:bg-black">
-                  <span className="block w-full h-full rounded-full overflow-hidden bg-neutral-200 dark:bg-neutral-800">
-                    <MediaImage
-                      src={c.avatarUrl}
-                      alt={c.displayName}
-                      className="w-full h-full object-cover"
-                      fallbackLabel={c.displayName[0]}
-                    />
-                  </span>
-                </span>
-              </span>
-              <span className="text-xs truncate w-full text-center">{c.username}</span>
-            </button>
-          ))}
-        </div>
+        <StoriesBar currentUser={currentUser} onRequireSignIn={onRequireSignIn} onSelectUsername={onSelectUsername} />
 
         {/* Feed tabs + filters */}
         <div className="px-4 sm:px-0 mb-4 space-y-3">

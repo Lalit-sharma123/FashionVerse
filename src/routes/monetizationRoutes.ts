@@ -1,13 +1,15 @@
 import { Router } from 'express';
-import { and, desc, eq, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { db } from '../db/index.ts';
 import {
   aiCredits,
+  blockedUsers,
   bookings,
   conversationMembers,
   conversations,
   coupons,
+  follows,
   ledgerEntries,
   messages,
   notifications,
@@ -663,6 +665,21 @@ monetizationRouter.post('/bookings/:id/cancel', requireAuth, async (req: AuthReq
 
 // --- REAL-TIME / DIRECT MESSAGING ---
 
+/** True if either user has blocked the other. */
+async function isBlockedBetween(a: number, b: number): Promise<boolean> {
+  const [row] = await db
+    .select({ id: blockedUsers.id })
+    .from(blockedUsers)
+    .where(
+      or(
+        and(eq(blockedUsers.blockerId, a), eq(blockedUsers.blockedId, b)),
+        and(eq(blockedUsers.blockerId, b), eq(blockedUsers.blockedId, a)),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
+}
+
 monetizationRouter.get('/messages/conversations', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.dbUser!;
@@ -670,9 +687,15 @@ monetizationRouter.get('/messages/conversations', requireAuth, async (req: AuthR
       .select({ conversationId: conversationMembers.conversationId })
       .from(conversationMembers)
       .where(eq(conversationMembers.userId, user.id));
-
     const convIds = memberships.map((m) => m.conversationId);
-    const allUsers = await db
+
+    // People you can start a chat with: accounts you follow first, then other active members.
+    const followedRows = await db
+      .select({ id: follows.followingId })
+      .from(follows)
+      .where(eq(follows.followerId, user.id));
+    const followedIds = new Set(followedRows.map((f) => f.id));
+    const directoryRows = await db
       .select({
         id: users.id,
         username: users.username,
@@ -681,20 +704,74 @@ monetizationRouter.get('/messages/conversations', requireAuth, async (req: AuthR
         role: users.role,
       })
       .from(users)
-      .limit(30);
+      .where(and(ne(users.id, user.id), eq(users.isSuspended, false)))
+      .orderBy(desc(users.createdAt))
+      .limit(60);
+    const directory = [...directoryRows].sort(
+      (a, b) => Number(followedIds.has(b.id)) - Number(followedIds.has(a.id)),
+    );
 
     if (convIds.length === 0) {
-      res.json({ conversations: [], directory: allUsers.filter((u) => u.id !== user.id) });
+      res.json({ conversations: [], directory });
       return;
     }
 
-    const convRows = await db.select().from(conversations).orderBy(desc(conversations.createdAt));
-    const mine = convRows.filter((c) => convIds.includes(c.id));
+    const [convRows, memberRows, lastRows, unreadRows] = await Promise.all([
+      db.select().from(conversations).where(inArray(conversations.id, convIds)),
+      db
+        .select({
+          conversationId: conversationMembers.conversationId,
+          id: users.id,
+          username: users.username,
+          displayName: users.displayName,
+          avatarUrl: users.avatarUrl,
+          isVerified: users.isVerified,
+        })
+        .from(conversationMembers)
+        .innerJoin(users, eq(conversationMembers.userId, users.id))
+        .where(and(inArray(conversationMembers.conversationId, convIds), ne(conversationMembers.userId, user.id))),
+      db
+        .selectDistinctOn([messages.conversationId], {
+          conversationId: messages.conversationId,
+          content: messages.content,
+          senderId: messages.senderId,
+          createdAt: messages.createdAt,
+        })
+        .from(messages)
+        .where(inArray(messages.conversationId, convIds))
+        .orderBy(messages.conversationId, desc(messages.createdAt)),
+      db
+        .select({ conversationId: messages.conversationId, count: sql<number>`count(*)::int` })
+        .from(messages)
+        .where(
+          and(
+            inArray(messages.conversationId, convIds),
+            ne(messages.senderId, user.id),
+            eq(messages.isRead, false),
+          ),
+        )
+        .groupBy(messages.conversationId),
+    ]);
 
-    res.json({
-      conversations: mine,
-      directory: allUsers.filter((u) => u.id !== user.id),
-    });
+    const lastByConv = new Map(lastRows.map((m) => [m.conversationId, m]));
+    const unreadByConv = new Map(unreadRows.map((u) => [u.conversationId, u.count]));
+    const list = convRows
+      .map((c) => {
+        const members = memberRows.filter((m) => m.conversationId === c.id).map(({ conversationId: _c, ...m }) => m);
+        const last = lastByConv.get(c.id) ?? null;
+        return {
+          ...c,
+          members,
+          lastMessage: last
+            ? { content: last.content, senderId: last.senderId, createdAt: last.createdAt }
+            : null,
+          unreadCount: unreadByConv.get(c.id) ?? 0,
+          updatedAt: last?.createdAt ?? c.createdAt,
+        };
+      })
+      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+    res.json({ conversations: list, directory });
   } catch (err) {
     console.error('Conversations fetch error:', err);
     res.status(500).json({ error: 'Failed to load conversations.' });
@@ -710,25 +787,49 @@ monetizationRouter.post('/messages/conversations', requireAuth, async (req: Auth
       res.status(400).json({ error: 'Recipient user ID is required.' });
       return;
     }
-
-    const [recipient] = await db.select().from(users).where(eq(users.id, recipientUserId)).limit(1);
-    if (!recipient) {
-      res.status(404).json({ error: 'Recipient not found.' });
+    if (recipientUserId === user.id) {
+      res.status(400).json({ error: 'You cannot message yourself.' });
       return;
     }
 
-    const [conv] = await db
-      .insert(conversations)
-      .values({
-        title: title || `${user.displayName} & ${recipient.displayName}`,
-        isGroup: false,
-      })
-      .returning();
+    const [recipient] = await db.select().from(users).where(eq(users.id, recipientUserId)).limit(1);
+    if (!recipient || recipient.isSuspended) {
+      res.status(404).json({ error: 'Recipient not found.' });
+      return;
+    }
+    if (await isBlockedBetween(user.id, recipient.id)) {
+      res.status(403).json({ error: 'You cannot message this account.' });
+      return;
+    }
 
-    await db.insert(conversationMembers).values([
-      { conversationId: conv.id, userId: user.id },
-      { conversationId: conv.id, userId: recipient.id },
-    ]);
+    // Reuse the existing one-to-one chat with this person instead of opening a duplicate.
+    const shared = await db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .innerJoin(conversationMembers, eq(conversationMembers.conversationId, conversations.id))
+      .where(and(eq(conversations.isGroup, false), inArray(conversationMembers.userId, [user.id, recipient.id])))
+      .groupBy(conversations.id)
+      .having(sql`count(distinct ${conversationMembers.userId}) = 2`);
+    if (shared.length) {
+      const [existing] = await db.select().from(conversations).where(eq(conversations.id, shared[0].id));
+      res.json({ conversation: existing });
+      return;
+    }
+
+    const conv = await db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(conversations)
+        .values({
+          title: title || `${user.displayName} & ${recipient.displayName}`,
+          isGroup: false,
+        })
+        .returning();
+      await tx.insert(conversationMembers).values([
+        { conversationId: created.id, userId: user.id },
+        { conversationId: created.id, userId: recipient.id },
+      ]);
+      return created;
+    });
 
     res.status(201).json({ conversation: conv });
   } catch (err) {
@@ -761,13 +862,20 @@ monetizationRouter.get('/messages/:conversationId', requireAuth, async (req: Aut
     await db
       .update(messages)
       .set({ isRead: true })
-      .where(and(eq(messages.conversationId, conversationId), eq(messages.isRead, false)));
+      .where(
+        and(
+          eq(messages.conversationId, conversationId),
+          eq(messages.isRead, false),
+          ne(messages.senderId, req.dbUser!.id),
+        ),
+      );
 
     const msgs = await db
       .select({
         id: messages.id,
         senderId: messages.senderId,
         senderName: users.displayName,
+        senderAvatarUrl: users.avatarUrl,
         content: messages.content,
         sharedPostId: messages.sharedPostId,
         sharedProductId: messages.sharedProductId,
@@ -779,9 +887,18 @@ monetizationRouter.get('/messages/:conversationId', requireAuth, async (req: Aut
       .where(eq(messages.conversationId, conversationId))
       .orderBy(messages.createdAt);
 
+    const postIds = [...new Set(msgs.map((m) => m.sharedPostId).filter((v): v is number => v !== null))];
+    const productIds = [...new Set(msgs.map((m) => m.sharedProductId).filter((v): v is number => v !== null))];
     const [allPosts, allProducts] = await Promise.all([
-      db.select({ id: posts.id, title: posts.title, imageUrl: posts.imageUrl }).from(posts),
-      db.select({ id: products.id, name: products.name, priceInr: products.priceInr, imageUrl: products.imageUrl }).from(products),
+      postIds.length
+        ? db.select({ id: posts.id, title: posts.title, imageUrl: posts.imageUrl }).from(posts).where(inArray(posts.id, postIds))
+        : Promise.resolve([]),
+      productIds.length
+        ? db
+            .select({ id: products.id, name: products.name, priceInr: products.priceInr, imageUrl: products.imageUrl })
+            .from(products)
+            .where(inArray(products.id, productIds))
+        : Promise.resolve([]),
     ]);
     const postMap = new Map(allPosts.map((p) => [p.id, p]));
     const productMap = new Map(allProducts.map((p) => [p.id, p]));
@@ -827,6 +944,17 @@ monetizationRouter.post('/messages/:conversationId', requireAuth, async (req: Au
     if (!member) {
       res.status(403).json({ error: 'Access denied to this conversation.' });
       return;
+    }
+
+    const others = await db
+      .select({ userId: conversationMembers.userId })
+      .from(conversationMembers)
+      .where(and(eq(conversationMembers.conversationId, conversationId), ne(conversationMembers.userId, req.dbUser!.id)));
+    for (const o of others) {
+      if (await isBlockedBetween(req.dbUser!.id, o.userId)) {
+        res.status(403).json({ error: 'You cannot message this account.' });
+        return;
+      }
     }
 
     const [created] = await db

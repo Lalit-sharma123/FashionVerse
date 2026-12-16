@@ -11,6 +11,8 @@ import { marketplaceRouter } from './src/routes/marketplaceRoutes.ts';
 import { monetizationRouter } from './src/routes/monetizationRoutes.ts';
 import { aiRouter } from './src/routes/aiRoutes.ts';
 import { adminRouter } from './src/routes/adminRoutes.ts';
+import { mediaRouter } from './src/routes/mediaRoutes.ts';
+import { UPLOAD_DIR } from './src/services/uploadService.ts';
 import { aiRateLimiter, writeRateLimiter } from './src/middleware/rateLimit.ts';
 import { fashionVerseOpenApiSpec } from './src/lib/openapi.ts';
 
@@ -24,6 +26,17 @@ async function startServer() {
 
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+  // User-uploaded images (profile pictures, stories). File names are random and never reused.
+  app.use(
+    '/uploads',
+    express.static(UPLOAD_DIR, {
+      immutable: true,
+      maxAge: '30d',
+      setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff'),
+    }),
+    (_req: express.Request, res: express.Response) => res.status(404).end(),
+  );
 
   // Health check & API Documentation
   app.get('/api/health', (_req, res) => {
@@ -49,6 +62,7 @@ async function startServer() {
   app.use('/api/v1', fashionRouter);
   app.use('/api/v1', marketplaceRouter);
   app.use('/api/v1', monetizationRouter);
+  app.use('/api/v1', mediaRouter);
   app.use('/api/v1/ai', aiRateLimiter, aiRouter);
   app.use('/api/v1/admin', adminRouter);
 

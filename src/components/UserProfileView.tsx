@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Award,
   BadgeCheck,
@@ -7,7 +7,9 @@ import {
   Edit3,
   Grid3x3,
   Heart,
+  Loader2,
   MessageCircle,
+  Plus,
   Shirt,
   Lock,
   MapPin,
@@ -22,6 +24,7 @@ import {
 import { authFetch, optionalAuthFetch } from '../lib/firebase.ts';
 import type { UserProfile, UserSummaryCard, WardrobeItem } from '../types/fashionverse.ts';
 import { MediaImage } from './MediaImage.tsx';
+import { uploadImage } from '../lib/uploads.ts';
 
 interface UserProfileViewProps {
   username: string;
@@ -147,6 +150,8 @@ export function UserProfileView({
   const [directoryList, setDirectoryList] = useState<UserSummaryCard[]>([]);
   const [listFilter, setListFilter] = useState('');
   const [notice, setNotice] = useState('');
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
   const [personalAnalytics, setPersonalAnalytics] = useState<{
     followersCount: number;
     followingCount: number;
@@ -239,6 +244,25 @@ export function UserProfileView({
       await loadProfile();
     }
     await onProfileUpdated();
+  };
+
+  const handleAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAvatarBusy(true);
+    try {
+      const avatarUrl = await uploadImage(file);
+      const res = await authFetch('/api/v1/me/avatar', { method: 'PUT', body: JSON.stringify({ avatarUrl }) });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not update the profile picture.');
+      setNotice('Profile picture updated.');
+      await Promise.all([loadProfile(), onProfileUpdated()]);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Could not update the profile picture.');
+    } finally {
+      setAvatarBusy(false);
+    }
   };
 
   const handleToggleBlock = async () => {
@@ -395,21 +419,54 @@ export function UserProfileView({
       {/* Header */}
       <header className="flex gap-6 sm:gap-20 px-0 sm:px-10 pt-2 sm:pt-6 pb-6">
         <div className="shrink-0 sm:flex-1 sm:max-w-[290px] flex justify-center">
-          <div
-            className={`w-20 h-20 sm:w-[150px] sm:h-[150px] rounded-full p-[3px] ${
-              profile.postsCount > 0 ? 'bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-600' : ''
-            }`}
-          >
-            <div className="w-full h-full rounded-full p-[3px] bg-white dark:bg-black">
-              <div className="w-full h-full rounded-full overflow-hidden bg-neutral-200 dark:bg-neutral-800">
-                <MediaImage
-                  src={profile.avatarUrl}
-                  alt={profile.displayName}
-                  className="w-full h-full object-cover"
-                  fallbackLabel={profile.displayName[0]}
+          <div className="relative w-20 h-20 sm:w-[150px] sm:h-[150px]">
+            <button
+              type="button"
+              disabled={!isOwnProfile || avatarBusy}
+              onClick={() => avatarInputRef.current?.click()}
+              className={`block w-full h-full rounded-full p-[3px] ${
+                profile.postsCount > 0 ? 'bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-600' : ''
+              } ${isOwnProfile ? 'cursor-pointer' : 'cursor-default'}`}
+              aria-label={isOwnProfile ? 'Change profile picture' : undefined}
+              title={isOwnProfile ? 'Change profile picture' : undefined}
+            >
+              <span className="block w-full h-full rounded-full p-[3px] bg-white dark:bg-black">
+                <span className="relative block w-full h-full rounded-full overflow-hidden bg-neutral-200 dark:bg-neutral-800">
+                  <MediaImage
+                    src={profile.avatarUrl}
+                    alt={profile.displayName}
+                    className="w-full h-full object-cover"
+                    fallbackLabel={profile.displayName[0]}
+                    variant="avatar"
+                  />
+                  {avatarBusy && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/50">
+                      <Loader2 className="w-6 h-6 text-white animate-spin" />
+                    </span>
+                  )}
+                </span>
+              </span>
+            </button>
+            {isOwnProfile && (
+              <>
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={handleAvatarFile}
                 />
-              </div>
-            </div>
+                <button
+                  type="button"
+                  disabled={avatarBusy}
+                  onClick={() => avatarInputRef.current?.click()}
+                  className="absolute bottom-0.5 right-0.5 sm:bottom-2 sm:right-2 w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-violet-600 hover:bg-violet-700 text-white flex items-center justify-center ring-[3px] ring-white dark:ring-black"
+                  aria-label="Change profile picture"
+                >
+                  <Plus className="w-3.5 h-3.5 sm:w-4.5 sm:h-4.5" strokeWidth={3} />
+                </button>
+              </>
+            )}
           </div>
         </div>
 

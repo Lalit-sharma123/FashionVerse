@@ -6,10 +6,24 @@ interface MediaImageProps {
   alt: string;
   className?: string;
   fallbackLabel?: string;
+  /** Avatar fallback: just the initial, centred, with no padding (fits any small circle). */
+  variant?: 'media' | 'avatar';
 }
 
-export function MediaImage({ src, alt, className = '', fallbackLabel }: MediaImageProps) {
+export function MediaImage({ src, alt, className = '', fallbackLabel, variant = 'media' }: MediaImageProps) {
   const [failed, setFailed] = useState(false);
+
+  if ((!src || failed) && variant === 'avatar') {
+    return (
+      <span
+        className={`flex items-center justify-center bg-gradient-to-br from-violet-200 to-rose-200 dark:from-violet-900 dark:to-rose-900 text-violet-900 dark:text-violet-100 font-semibold uppercase [container-type:size] ${className}`}
+        role="img"
+        aria-label={alt}
+      >
+        <span className="text-[45cqh] leading-none">{(fallbackLabel || alt || '?').slice(0, 1)}</span>
+      </span>
+    );
+  }
 
   if (!src || failed) {
     return (

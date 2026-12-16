@@ -12,3 +12,4 @@ infrastructure
 *.log
 coverage
 tests
+uploads/

@@ -1,5 +1,6 @@
 import {
   boolean,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -979,3 +980,37 @@ export const aiRequests = pgTable('ai_requests', {
   responseJson: jsonb('response_json').$type<Record<string, unknown>>().default({}).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+// ==========================================
+// STORIES (24-hour photo posts)
+// ==========================================
+
+export const stories = pgTable(
+  'stories',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    mediaUrl: text('media_url').notNull(),
+    caption: text('caption').default('').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    expiresAt: timestamp('expires_at').notNull(),
+  },
+  (table) => [index('stories_user_expires_idx').on(table.userId, table.expiresAt)],
+);
+
+export const storyViews = pgTable(
+  'story_views',
+  {
+    id: serial('id').primaryKey(),
+    storyId: integer('story_id')
+      .references(() => stories.id, { onDelete: 'cascade' })
+      .notNull(),
+    viewerId: integer('viewer_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    viewedAt: timestamp('viewed_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('story_views_unique').on(table.storyId, table.viewerId)],
+);

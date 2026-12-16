@@ -130,6 +130,8 @@ services:
       DATABASE_URL: postgres://fashionverse:${POSTGRES_PASSWORD:-fashionverse}@postgres:5432/fashionverse_web
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["${WEB_PORT:-3000}:3000"]
+    volumes:
+      - web_uploads:/app/uploads   # profile pictures and stories
     depends_on:
       postgres: { condition: service_healthy }
       web-db-push: { condition: service_completed_successfully }
@@ -165,3 +167,4 @@ volumes:
   hfcache:
   media:
   media_private:
+  web_uploads:
