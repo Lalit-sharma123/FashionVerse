@@ -1,0 +1,14 @@
+# Frontend image context (repo root). The backend and AI service have their own images.
+node_modules
+dist
+backend
+ai_service
+infrastructure
+.github
+.git
+.env
+.env.*
+!.env.example
+*.log
+coverage
+tests

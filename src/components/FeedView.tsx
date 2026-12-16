@@ -1,22 +1,21 @@
 import { useEffect, useState } from 'react';
 import {
+  BadgeCheck,
   Bookmark,
   ChevronLeft,
   ChevronRight,
   Edit3,
   Flag,
-  Hash,
   Heart,
-  MapPin,
   Megaphone,
   MessageCircle,
+  MoreHorizontal,
   Plus,
   Repeat2,
-  Share2,
+  Send,
   ShoppingBag,
   Trash2,
   UserCheck,
-  UserPlus,
   VolumeX,
   X,
 } from 'lucide-react';
@@ -30,6 +29,8 @@ interface FeedViewProps {
   onOpenDiscover: () => void;
   onOpenAiStylist: () => void;
   onSelectUsername: (username: string) => void;
+  /** Incremented by the app shell's "Create" button to open the composer. */
+  composeRequest?: number;
 }
 
 interface FeedCommentItem {
@@ -55,6 +56,42 @@ interface RecommendedCreator {
 
 const CATEGORIES = ['All', 'Streetwear', 'Minimalist', 'Ethnic Couture', 'Tailoring', 'Sustainable'];
 
+/** 1234 -> "1,234", 15300 -> "15.3K", 2100000 -> "2.1M" */
+function compact(n: number | undefined): string {
+  const v = n ?? 0;
+  if (v < 10_000) return v.toLocaleString('en-IN');
+  if (v < 1_000_000) return `${(v / 1000).toFixed(v < 100_000 ? 1 : 0).replace(/\.0$/, '')}K`;
+  return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+}
+
+/** Short relative time: "now", "5m", "3h", "2d", "4w", or a date for older posts. */
+function timeAgo(iso: string): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return '';
+  const s = Math.max(0, (Date.now() - then) / 1000);
+  if (s < 60) return 'now';
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86_400) return `${Math.floor(s / 3600)}h`;
+  if (s < 604_800) return `${Math.floor(s / 86_400)}d`;
+  if (s < 2_419_200) return `${Math.floor(s / 604_800)}w`;
+  return new Date(then).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+/** Carousel position dots shown between the action icons. */
+function dotsFor(count: number, active: number, video?: string) {
+  if (video || count < 2) return null;
+  return (
+    <div className="flex items-center gap-1" aria-hidden="true">
+      {Array.from({ length: count }, (_, i) => (
+        <span
+          key={i}
+          className={`w-1.5 h-1.5 rounded-full ${i === active ? 'bg-violet-600' : 'bg-neutral-300 dark:bg-neutral-700'}`}
+        />
+      ))}
+    </div>
+  );
+}
+
 const PRESET_LOOK_IMAGES = [
   { label: 'Heritage Silk Drape', url: '/src/assets/images/look_festive_silk_1797397570962.jpg' },
   { label: 'Bandra Street Tailoring', url: '/src/assets/images/look_streetwear_mumbai_1797397570570.jpg' },
@@ -67,7 +104,11 @@ export function FeedView({
   onOpenDiscover,
   onOpenAiStylist,
   onSelectUsername,
+  composeRequest = 0,
 }: FeedViewProps) {
+  const [menuPostId, setMenuPostId] = useState<number | null>(null);
+  const [heartBurst, setHeartBurst] = useState<number | null>(null);
+  const [expandedCaptions, setExpandedCaptions] = useState<Record<number, boolean>>({});
   const [tab, setTab] = useState<'for-you' | 'following' | 'trending' | 'latest' | 'drafts'>('for-you');
   const [category, setCategory] = useState('All');
   const [activeHashtag, setActiveHashtag] = useState('');
@@ -85,6 +126,9 @@ export function FeedView({
 
   // Composer modal
   const [composerOpen, setComposerOpen] = useState(false);
+  useEffect(() => {
+    if (composeRequest > 0 && currentUser) setComposerOpen(true);
+  }, [composeRequest]); // eslint-disable-line react-hooks/exhaustive-deps
   const [newTitle, setNewTitle] = useState('');
   const [newCaption, setNewCaption] = useState('');
   const [newCategory, setNewCategory] = useState('Streetwear');
@@ -528,105 +572,100 @@ export function FeedView({
   }
 
   return (
-    <div className="space-y-10">
-      {announcement && (
-        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg border border-violet-300 dark:border-violet-800 bg-violet-50/70 dark:bg-violet-950/30 text-xs text-violet-900 dark:text-violet-200">
-          <div className="flex items-center gap-2.5">
-            <Megaphone className="w-4 h-4 text-violet-700 dark:text-violet-400 shrink-0" />
-            <span>{announcement}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setAnnouncement('')}
-            className="text-[11px] underline shrink-0"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Editorial Hero Split */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch border-b border-[#E7E2DA] dark:border-zinc-800 pb-10">
-        <div className="lg:col-span-6 flex flex-col justify-between py-2 space-y-6">
-          <div className="space-y-4">
-            <p className="text-xs tracking-widest uppercase text-[#6E6963] dark:text-zinc-400">
-              Editorial Fashion Network · Mumbai / New Delhi / Global
-            </p>
-            <h1 className="font-editorial text-4xl sm:text-5xl lg:text-[3.5rem] leading-[1.08] font-semibold tracking-tight text-[#141312] dark:text-[#F5F3EF]">
-              Where personal wardrobes meet editorial commerce.
-            </h1>
-            <p className="text-base leading-relaxed text-[#57524C] dark:text-zinc-300 max-w-xl">
-              Publish daily silhouettes, follow creators and fashion houses, organize your digital
-              closet, and consult the Gemini AI Stylist.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-4 pt-2">
+    <div>
+    <div className="flex justify-center gap-16">
+      {/* Main column */}
+      <div className="w-full max-w-[630px] min-w-0">
+        {/* Stories row: creators to discover */}
+        <div className="flex gap-4 overflow-x-auto px-4 sm:px-0 pb-4 mb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {currentUser && (
             <button
               type="button"
-              onClick={() => (currentUser ? setComposerOpen(true) : onRequireSignIn())}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium bg-violet-700 hover:bg-violet-800 text-white rounded-md transition-colors whitespace-nowrap shrink-0"
+              onClick={() => setComposerOpen(true)}
+              className="flex flex-col items-center gap-1.5 w-[72px] shrink-0"
             >
-              <Plus className="w-4 h-4" />
-              Publish a Look
+              <span className="relative w-[66px] h-[66px] rounded-full p-[3px]">
+                <span className="block w-full h-full rounded-full overflow-hidden bg-neutral-200 dark:bg-neutral-800">
+                  <MediaImage
+                    src={currentUser.avatarUrl}
+                    alt={currentUser.displayName}
+                    className="w-full h-full object-cover"
+                    fallbackLabel={currentUser.displayName[0]}
+                  />
+                </span>
+                <span className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-full bg-violet-600 text-white flex items-center justify-center ring-2 ring-white dark:ring-black">
+                  <Plus className="w-3.5 h-3.5" strokeWidth={3} />
+                </span>
+              </span>
+              <span className="text-xs text-neutral-500 truncate w-full text-center">Your look</span>
             </button>
+          )}
+          {recommendedCreators.map((c) => (
             <button
+              key={c.id}
               type="button"
-              onClick={onOpenAiStylist}
-              className="px-5 py-2.5 text-sm font-medium border border-[#D7D0C5] dark:border-zinc-700 hover:bg-[#F2EDE5] dark:hover:bg-zinc-900 rounded-md transition-colors whitespace-nowrap shrink-0"
+              onClick={() => onSelectUsername(c.username)}
+              className="flex flex-col items-center gap-1.5 w-[72px] shrink-0"
             >
-              Consult AI Stylist
+              <span
+                className={`w-[66px] h-[66px] rounded-full p-[2.5px] ${
+                  c.isFollowing
+                    ? 'bg-neutral-300 dark:bg-neutral-700'
+                    : 'bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-600'
+                }`}
+              >
+                <span className="block w-full h-full rounded-full p-[2.5px] bg-white dark:bg-black">
+                  <span className="block w-full h-full rounded-full overflow-hidden bg-neutral-200 dark:bg-neutral-800">
+                    <MediaImage
+                      src={c.avatarUrl}
+                      alt={c.displayName}
+                      className="w-full h-full object-cover"
+                      fallbackLabel={c.displayName[0]}
+                    />
+                  </span>
+                </span>
+              </span>
+              <span className="text-xs truncate w-full text-center">{c.username}</span>
             </button>
-          </div>
+          ))}
         </div>
 
-        <div className="lg:col-span-6 min-h-[320px] lg:min-h-[400px] overflow-hidden rounded-lg border border-[#E7E2DA] dark:border-zinc-800">
-          <MediaImage
-            src="/src/assets/images/look_festive_silk_1797397570962.jpg"
-            alt="Contemporary handloom silk editorial look"
-            className="w-full h-full object-cover object-top"
-          />
-        </div>
-      </section>
-
-      {/* Feed Controls */}
-      <section className="space-y-6">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#EFEAE2] dark:bg-zinc-900 rounded-lg self-start">
+        {/* Feed tabs + filters */}
+        <div className="px-4 sm:px-0 mb-4 space-y-3">
+          <div className="flex items-center gap-6 border-b border-neutral-200 dark:border-neutral-800">
             {(
               [
-                { id: 'for-you', label: 'For You' },
+                { id: 'for-you', label: 'For you' },
                 { id: 'following', label: 'Following' },
                 { id: 'trending', label: 'Trending' },
                 { id: 'latest', label: 'Latest' },
-                ...(currentUser ? [{ id: 'drafts', label: 'My Drafts' }] : []),
+                ...(currentUser ? [{ id: 'drafts', label: 'Drafts' }] : []),
               ] as Array<{ id: typeof tab; label: string }>
             ).map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`-mb-px py-2.5 text-sm border-b-2 transition-colors whitespace-nowrap ${
                   tab === t.id
-                    ? 'bg-white dark:bg-zinc-800 text-[#141312] dark:text-white shadow-xs'
-                    : 'text-[#6E6963] dark:text-zinc-400 hover:text-[#141312] dark:hover:text-white'
+                    ? 'border-neutral-900 dark:border-white font-semibold'
+                    : 'border-transparent text-neutral-500 hover:text-neutral-900 dark:hover:text-white'
                 }`}
               >
                 {t.label}
               </button>
             ))}
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {CATEGORIES.map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setCategory(cat)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-3.5 py-1.5 text-[13px] font-medium rounded-lg whitespace-nowrap transition-colors ${
                   category === cat
-                    ? 'border-violet-700 bg-violet-700 text-white'
-                    : 'border-[#E7E2DA] dark:border-zinc-800 text-[#57524C] dark:text-zinc-400 hover:border-[#C8C0B4] dark:hover:border-zinc-700'
+                    ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
+                    : 'bg-neutral-100 dark:bg-neutral-900 hover:bg-neutral-200 dark:hover:bg-neutral-800'
                 }`}
               >
                 {cat}
@@ -636,512 +675,600 @@ export function FeedView({
               <button
                 type="button"
                 onClick={() => setActiveHashtag('')}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md border border-violet-700 text-violet-700 dark:text-violet-400"
+                className="inline-flex items-center gap-1 px-3.5 py-1.5 text-[13px] font-medium rounded-lg bg-violet-600 text-white whitespace-nowrap"
               >
                 {activeHashtag}
-                <X className="w-3 h-3" />
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
         </div>
 
-        {notice && (
-          <div className="flex items-center justify-between gap-3 p-3.5 border border-emerald-300 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 text-xs text-emerald-800 dark:text-emerald-300 rounded-md">
-            <span>{notice}</span>
-            <button type="button" onClick={() => setNotice('')} className="underline shrink-0">
-              Dismiss
+        {announcement && (
+          <div className="mx-4 sm:mx-0 mb-4 flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-violet-50 dark:bg-violet-950/40 text-[13px] text-violet-900 dark:text-violet-200">
+            <span className="flex items-center gap-2">
+              <Megaphone className="w-4 h-4 shrink-0" />
+              {announcement}
+            </span>
+            <button type="button" onClick={() => setAnnouncement('')} aria-label="Dismiss announcement">
+              <X className="w-4 h-4" />
             </button>
           </div>
         )}
-
+        {notice && (
+          <div className="mx-4 sm:mx-0 mb-4 flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-neutral-100 dark:bg-neutral-900 text-[13px]">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice('')} aria-label="Dismiss">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {error && (
-          <div className="p-4 border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-sm text-red-800 dark:text-red-300 rounded-md">
+          <div className="mx-4 sm:mx-0 mb-4 px-4 py-3 rounded-xl bg-red-50 dark:bg-red-950/40 text-[13px] text-red-700 dark:text-red-300">
             {error}
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* Primary Feed Posts */}
-          <div className="lg:col-span-8">
-            {loading ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {[1, 2, 3, 4].map((idx) => (
-                  <div
-                    key={idx}
-                    className="h-[460px] rounded-lg border border-[#E7E2DA] dark:border-zinc-800 bg-[#F2EDE5]/60 dark:bg-zinc-900/50 animate-pulse"
-                  />
-                ))}
+        {/* Posts */}
+        <div className="mx-auto max-w-[470px]">
+          {loading ? (
+            <div className="space-y-8">
+              {[1, 2].map((idx) => (
+                <div key={idx} className="animate-pulse">
+                  <div className="flex items-center gap-3 px-4 sm:px-0 pb-3">
+                    <div className="w-8 h-8 rounded-full bg-neutral-200 dark:bg-neutral-800" />
+                    <div className="h-3 w-32 rounded bg-neutral-200 dark:bg-neutral-800" />
+                  </div>
+                  <div className="aspect-[4/5] sm:rounded-md bg-neutral-200 dark:bg-neutral-900" />
+                </div>
+              ))}
+            </div>
+          ) : posts.length === 0 ? (
+            <div className="py-20 px-6 text-center">
+              <div className="mx-auto mb-4 w-16 h-16 rounded-full border-2 border-neutral-900 dark:border-white flex items-center justify-center">
+                <Plus className="w-8 h-8" strokeWidth={1.5} />
               </div>
-            ) : posts.length === 0 ? (
-              <div className="py-16 text-center border border-[#E7E2DA] dark:border-zinc-800 rounded-lg bg-white dark:bg-[#141418]">
-                <p className="font-editorial text-2xl mb-2">No looks in this view yet</p>
-                <p className="text-sm text-[#6E6963] dark:text-zinc-400 mb-6">
-                  Follow creators, switch categories, or publish your own look.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab('for-you');
-                    setCategory('All');
-                    setActiveHashtag('');
-                  }}
-                  className="px-4 py-2 text-xs font-medium bg-violet-700 text-white rounded-md"
-                >
-                  Reset Feed Filters
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {posts.map((post) => {
-                  const isOwner = currentUser?.id === post.authorId;
-                  const slides = [post.imageUrl, ...(post.mediaUrls || [])].filter(Boolean);
-                  const activeSlide = Math.min(
-                    carouselIdx[post.id] || 0,
-                    Math.max(0, slides.length - 1),
-                  );
-                  return (
-                    <article
-                      key={post.id}
-                      className="flex flex-col bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg overflow-hidden transition-transform duration-200 hover:-translate-y-0.5"
+              <p className="text-xl font-bold mb-1">No posts yet</p>
+              <p className="text-sm text-neutral-500 mb-5">Follow creators, change the filters, or share your first look.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('for-you');
+                  setCategory('All');
+                  setActiveHashtag('');
+                }}
+                className="text-sm font-semibold text-violet-600 hover:text-violet-800 dark:text-violet-400"
+              >
+                Reset filters
+              </button>
+            </div>
+          ) : (
+            posts.map((post) => {
+              const isOwner = currentUser?.id === post.authorId;
+              const slides = [post.imageUrl, ...(post.mediaUrls || [])].filter(Boolean);
+              const activeSlide = Math.min(carouselIdx[post.id] || 0, Math.max(0, slides.length - 1));
+              const reactionTotal = Object.values(post.reactionsSummary || {}).reduce((a, b) => a + b, 0);
+              return (
+                <article key={post.id} className="pb-5 mb-5 border-b border-neutral-200 dark:border-neutral-800">
+                  {/* Header */}
+                  <div className="flex items-center gap-3 px-4 sm:px-0 pb-3">
+                    <button
+                      type="button"
+                      onClick={() => onSelectUsername(post.authorUsername)}
+                      className="w-8 h-8 rounded-full p-[1.5px] bg-gradient-to-tr from-amber-400 via-rose-500 to-violet-600 shrink-0"
+                      aria-label={`Open ${post.authorUsername}'s profile`}
                     >
-                      <div className="aspect-[3/4] w-full overflow-hidden bg-[#EFEAE2] dark:bg-zinc-900 relative">
-                        {post.videoUrl ? (
-                          <video
-                            src={post.videoUrl}
-                            poster={post.imageUrl}
-                            controls
-                            playsInline
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
+                      <span className="block w-full h-full rounded-full p-[1.5px] bg-white dark:bg-black">
+                        <span className="block w-full h-full rounded-full overflow-hidden bg-neutral-200 dark:bg-neutral-800">
                           <MediaImage
-                            src={slides[activeSlide] || post.imageUrl}
-                            alt={post.title}
-                            className="w-full h-full object-cover object-top"
+                            src={post.authorAvatarUrl}
+                            alt={post.authorDisplayName}
+                            className="w-full h-full object-cover"
+                            fallbackLabel={post.authorDisplayName[0]}
                           />
-                        )}
-                        {post.status === 'draft' && (
-                          <span className="absolute top-3 left-3 px-2.5 py-1 text-[11px] font-medium bg-black/75 text-white rounded">
-                            Draft
-                          </span>
-                        )}
-                        {post.status === 'scheduled' && (
-                          <span className="absolute top-3 left-3 px-2.5 py-1 text-[11px] font-medium bg-violet-700/90 text-white rounded">
-                            Scheduled
-                          </span>
-                        )}
-                        {!post.videoUrl && slides.length > 1 && (
+                        </span>
+                      </span>
+                    </button>
+                    <div className="min-w-0 flex-1 leading-tight">
+                      <div className="flex items-center gap-1 text-sm">
+                        <button
+                          type="button"
+                          onClick={() => onSelectUsername(post.authorUsername)}
+                          className="font-semibold truncate hover:opacity-60"
+                        >
+                          {post.authorUsername}
+                        </button>
+                        {post.authorVerified && <BadgeCheck className="w-4 h-4 text-white fill-sky-500 shrink-0" />}
+                        <span className="text-neutral-500 shrink-0">• {timeAgo(post.createdAt)}</span>
+                        {!isOwner && !post.isFollowingAuthor && (
                           <>
-                            <span className="absolute top-3 right-3 px-2 py-0.5 text-[10px] font-medium bg-black/70 text-white rounded">
-                              {activeSlide + 1} / {slides.length}
-                            </span>
+                            <span className="text-neutral-500">•</span>
                             <button
                               type="button"
-                              onClick={() =>
-                                setCarouselIdx((prev) => ({
-                                  ...prev,
-                                  [post.id]: (activeSlide - 1 + slides.length) % slides.length,
-                                }))
-                              }
-                              className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/60 text-white hover:bg-black/80"
-                              aria-label="Previous look slide"
+                              onClick={() => handleFollow(post.authorId)}
+                              className="font-semibold text-violet-600 hover:text-violet-800 dark:text-violet-400 shrink-0"
                             >
-                              <ChevronLeft className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCarouselIdx((prev) => ({
-                                  ...prev,
-                                  [post.id]: (activeSlide + 1) % slides.length,
-                                }))
-                              }
-                              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/60 text-white hover:bg-black/80"
-                              aria-label="Next look slide"
-                            >
-                              <ChevronRight className="w-4 h-4" />
+                              Follow
                             </button>
                           </>
                         )}
                       </div>
-
-                      <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                        <div className="space-y-2.5">
-                          <div className="flex items-center justify-between gap-2 text-xs text-[#6E6963] dark:text-zinc-400">
-                            <span className="truncate">
-                              {post.category}
-                              {post.visibility === 'private' ? ' · Followers Only' : ''}
-                              {post.isSponsored && post.sponsorBrandName
-                                ? ` · Sponsored by ${post.sponsorBrandName}`
-                                : ''}
-                            </span>
-                            <span className="tabular-nums shrink-0">
-                              {post.impressionsCount.toLocaleString('en-IN')} views
-                            </span>
-                          </div>
-
-                          <h3 className="font-editorial text-xl font-semibold leading-snug text-[#141312] dark:text-[#F5F3EF]">
-                            {post.title}
-                          </h3>
-                          <p className="text-sm text-[#57524C] dark:text-zinc-300 line-clamp-2">
-                            {post.caption}
-                          </p>
-
-                          {post.taggedCreatorUsernames && post.taggedCreatorUsernames.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {post.taggedCreatorUsernames.map((handle) => (
+                      <p className="text-xs text-neutral-500 truncate">
+                        {post.isSponsored && post.sponsorBrandName
+                          ? `Paid partnership with ${post.sponsorBrandName}`
+                          : post.location || post.category}
+                        {post.visibility === 'private' ? ' · Followers only' : ''}
+                      </p>
+                    </div>
+                    <div className="relative shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setMenuPostId(menuPostId === post.id ? null : post.id)}
+                        className="p-1 hover:opacity-60"
+                        aria-label="More options"
+                      >
+                        <MoreHorizontal className="w-5 h-5" />
+                      </button>
+                      {menuPostId === post.id && (
+                        <div className="absolute right-0 top-8 z-20 w-56 overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xl text-sm">
+                          {isOwner ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMenuPostId(null);
+                                  openEditModal(post);
+                                }}
+                                className="w-full flex items-center gap-3 px-4 py-3 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                              >
+                                <Edit3 className="w-4 h-4" /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMenuPostId(null);
+                                  void handleDeletePost(post.id);
+                                }}
+                                className="w-full flex items-center gap-3 px-4 py-3 font-semibold text-red-600 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                              >
+                                <Trash2 className="w-4 h-4" /> Delete
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              {post.isFollowingAuthor && (
                                 <button
-                                  key={handle}
                                   type="button"
-                                  onClick={() => onSelectUsername(handle)}
-                                  className="text-[11px] text-[#57524C] dark:text-zinc-300 hover:text-violet-700 dark:hover:text-violet-400 underline"
+                                  onClick={() => {
+                                    setMenuPostId(null);
+                                    void handleFollow(post.authorId);
+                                  }}
+                                  className="w-full flex items-center gap-3 px-4 py-3 font-semibold text-red-600 hover:bg-neutral-100 dark:hover:bg-neutral-800"
                                 >
-                                  @{handle}
+                                  <UserCheck className="w-4 h-4" /> Unfollow
                                 </button>
-                              ))}
-                            </div>
-                          )}
-
-                          {post.location && (
-                            <p className="inline-flex items-center gap-1 text-[11px] text-[#6E6963] dark:text-zinc-400">
-                              <MapPin className="w-3 h-3" />
-                              {post.location}
-                            </p>
-                          )}
-
-                          {post.hashtags && post.hashtags.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {post.hashtags.map((tag) => (
-                                <button
-                                  key={tag}
-                                  type="button"
-                                  onClick={() => setActiveHashtag(tag)}
-                                  className="text-xs text-violet-700 dark:text-violet-400 hover:underline"
-                                >
-                                  {tag}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* Tagged Products */}
-                          {post.taggedProducts && post.taggedProducts.length > 0 && (
-                            <div className="pt-2 border-t border-[#EFEAE2] dark:border-zinc-800 space-y-1.5">
-                              {post.taggedProducts.map((prod) => (
-                                <button
-                                  key={prod.id}
-                                  type="button"
-                                  onClick={() => handleTrackProductClick(prod)}
-                                  className="w-full flex items-center justify-between text-left text-xs py-1 px-2 rounded bg-[#FAF8F5] dark:bg-zinc-900 hover:bg-[#EFEAE2] dark:hover:bg-zinc-800 transition-colors"
-                                >
-                                  <span className="inline-flex items-center gap-1.5 truncate font-medium">
-                                    <ShoppingBag className="w-3.5 h-3.5 text-violet-700 dark:text-violet-400 shrink-0" />
-                                    <span className="truncate">{prod.name}</span>
-                                  </span>
-                                  <span className="tabular-nums font-mono text-[11px] shrink-0 ml-2">
-                                    ₹{prod.priceInr.toLocaleString('en-IN')}
-                                  </span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="pt-3 border-t border-[#EFEAE2] dark:border-zinc-800 space-y-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => onSelectUsername(post.authorUsername)}
-                              className="flex items-center gap-2.5 min-w-0 text-left group"
-                            >
-                              <div className="w-8 h-8 rounded-full overflow-hidden bg-[#E7E2DA] dark:bg-zinc-800 shrink-0">
-                                <MediaImage
-                                  src={post.authorAvatarUrl}
-                                  alt={post.authorDisplayName}
-                                  className="w-full h-full object-cover"
-                                  fallbackLabel={post.authorDisplayName[0]}
-                                />
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-xs font-semibold truncate group-hover:text-violet-700 dark:group-hover:text-violet-400">
-                                  {post.authorDisplayName}
-                                  {post.authorVerified ? ' · Verified' : ''}
-                                </p>
-                                <p className="text-[11px] text-[#6E6963] dark:text-zinc-400 truncate">
-                                  @{post.authorUsername}
-                                </p>
-                              </div>
-                            </button>
-
-                            {!isOwner ? (
-                              <button
-                                type="button"
-                                onClick={() => handleFollow(post.authorId)}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                                  post.isFollowingAuthor
-                                    ? 'border-[#D7D0C5] dark:border-zinc-700 text-[#57524C] dark:text-zinc-300'
-                                    : 'border-violet-700 text-violet-700 dark:text-violet-400 hover:bg-violet-50 dark:hover:bg-violet-950/30'
-                                }`}
-                              >
-                                {post.isFollowingAuthor ? (
-                                  <>
-                                    <UserCheck className="w-3.5 h-3.5" />
-                                    Following
-                                  </>
-                                ) : (
-                                  <>
-                                    <UserPlus className="w-3.5 h-3.5" />
-                                    Follow
-                                  </>
-                                )}
-                              </button>
-                            ) : (
-                              <div className="flex items-center gap-1">
+                              )}
+                              {currentUser && (
                                 <button
                                   type="button"
-                                  onClick={() => openEditModal(post)}
-                                  className="p-1.5 rounded border border-[#E7E2DA] dark:border-zinc-700 hover:bg-[#FAF8F5] dark:hover:bg-zinc-900"
-                                  title="Edit look"
-                                  aria-label="Edit look"
+                                  onClick={() => {
+                                    setMenuPostId(null);
+                                    void handleMuteAuthor(post.authorId, post.authorDisplayName);
+                                  }}
+                                  className="w-full flex items-center gap-3 px-4 py-3 hover:bg-neutral-100 dark:hover:bg-neutral-800"
                                 >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeletePost(post.id)}
-                                  className="p-1.5 rounded border border-[#E7E2DA] dark:border-zinc-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
-                                  title="Delete look"
-                                  aria-label="Delete look"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="flex items-center justify-between text-xs text-[#6E6963] dark:text-zinc-400">
-                            <div className="flex items-center gap-3.5">
-                              <button
-                                type="button"
-                                onClick={() => handleLike(post.id)}
-                                className={`inline-flex items-center gap-1 transition-colors ${
-                                  post.isLiked
-                                    ? 'text-violet-700 dark:text-violet-400 font-semibold'
-                                    : 'hover:text-[#141312] dark:hover:text-white'
-                                }`}
-                                aria-label="Like look"
-                              >
-                                <Heart className={`w-4 h-4 ${post.isLiked ? 'fill-current' : ''}`} />
-                                <span className="tabular-nums">{post.likesCount}</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => openComments(post)}
-                                className="inline-flex items-center gap-1 hover:text-[#141312] dark:hover:text-white transition-colors"
-                                aria-label="Open comments"
-                              >
-                                <MessageCircle className="w-4 h-4" />
-                                <span className="tabular-nums">{post.commentsCount}</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleBookmark(post)}
-                                className={`inline-flex items-center gap-1 transition-colors ${
-                                  post.isBookmarked
-                                    ? 'text-violet-700 dark:text-violet-400 font-semibold'
-                                    : 'hover:text-[#141312] dark:hover:text-white'
-                                }`}
-                                aria-label="Bookmark look"
-                              >
-                                <Bookmark className={`w-4 h-4 ${post.isBookmarked ? 'fill-current' : ''}`} />
-                                <span className="tabular-nums">{post.savesCount}</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleSharePost(post, false)}
-                                className="inline-flex items-center gap-1 hover:text-[#141312] dark:hover:text-white transition-colors"
-                                title="Share look"
-                                aria-label="Share look"
-                              >
-                                <Share2 className="w-3.5 h-3.5" />
-                                <span className="tabular-nums">{post.sharesCount ?? 0}</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleSharePost(post, true)}
-                                className="inline-flex items-center gap-1 hover:text-violet-700 dark:hover:text-violet-400 transition-colors"
-                                title="Repost to my followers"
-                                aria-label="Repost look"
-                              >
-                                <Repeat2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-
-                            <div className="flex items-center gap-1">
-                              {!isOwner && currentUser && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleMuteAuthor(post.authorId, post.authorDisplayName)}
-                                  className="p-1 hover:text-amber-600 transition-colors"
-                                  aria-label="Mute author"
-                                  title="Mute author from feed"
-                                >
-                                  <VolumeX className="w-3.5 h-3.5" />
+                                  <VolumeX className="w-4 h-4" /> Mute
                                 </button>
                               )}
                               <button
                                 type="button"
                                 onClick={() => {
+                                  setMenuPostId(null);
                                   if (!currentUser) return onRequireSignIn();
                                   setReportCommentTarget(null);
                                   setReportPost(post);
                                 }}
-                                className="p-1 hover:text-red-600 transition-colors"
-                                aria-label="Report post"
-                                title="Report content"
+                                className="w-full flex items-center gap-3 px-4 py-3 font-semibold text-red-600 hover:bg-neutral-100 dark:hover:bg-neutral-800"
                               >
-                                <Flag className="w-3.5 h-3.5" />
+                                <Flag className="w-4 h-4" /> Report
                               </button>
-                            </div>
-                          </div>
-
-                          {/* Style Reactions */}
-                          <div className="flex items-center gap-1.5 pt-1">
-                            {['🔥', '✨', '💜', '👏'].map((emoji) => {
-                              const count = post.reactionsSummary?.[emoji] || 0;
-                              const active = post.myReaction === emoji;
-                              return (
-                                <button
-                                  key={emoji}
-                                  type="button"
-                                  onClick={() => handleReact(post.id, emoji)}
-                                  className={`px-2 py-0.5 text-[11px] rounded border transition-colors ${
-                                    active
-                                      ? 'border-violet-700 bg-violet-50 dark:bg-violet-950/40 font-semibold'
-                                      : 'border-[#E7E2DA] dark:border-zinc-800 text-[#6E6963] dark:text-zinc-400 hover:border-[#C8C0B4]'
-                                  }`}
-                                >
-                                  {emoji} {count > 0 ? count : ''}
-                                </button>
-                              );
-                            })}
-                          </div>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuPostId(null);
+                              void handleSharePost(post, true);
+                            }}
+                            className="w-full flex items-center gap-3 px-4 py-3 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                          >
+                            <Repeat2 className="w-4 h-4" /> Repost to followers
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMenuPostId(null)}
+                            className="w-full px-4 py-3 border-t border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                          >
+                            Cancel
+                          </button>
                         </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
+                      )}
+                    </div>
+                  </div>
 
-            {hasMore && !loading && (
-              <div className="pt-6 text-center">
+                  {/* Media */}
+                  <div
+                    className="relative aspect-[4/5] w-full overflow-hidden bg-neutral-100 dark:bg-neutral-900 sm:rounded-md sm:border border-neutral-200 dark:border-neutral-800 select-none"
+                    onDoubleClick={() => {
+                      if (!post.isLiked) void handleLike(post.id);
+                      setHeartBurst(post.id);
+                      window.setTimeout(() => setHeartBurst((id) => (id === post.id ? null : id)), 800);
+                    }}
+                  >
+                    {post.videoUrl ? (
+                      <video
+                        src={post.videoUrl}
+                        poster={post.imageUrl}
+                        controls
+                        playsInline
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <MediaImage
+                        src={slides[activeSlide] || post.imageUrl}
+                        alt={post.title}
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    {heartBurst === post.id && (
+                      <Heart className="absolute inset-0 m-auto w-24 h-24 text-white fill-white drop-shadow-lg animate-ping pointer-events-none" />
+                    )}
+                    {(post.status === 'draft' || post.status === 'scheduled') && (
+                      <span className="absolute top-3 left-3 px-2.5 py-1 text-xs font-semibold rounded-full bg-black/70 text-white capitalize">
+                        {post.status}
+                      </span>
+                    )}
+                    {!post.videoUrl && slides.length > 1 && (
+                      <>
+                        <span className="absolute top-3 right-3 px-2 py-0.5 text-xs font-medium rounded-full bg-black/60 text-white">
+                          {activeSlide + 1}/{slides.length}
+                        </span>
+                        {activeSlide > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setCarouselIdx((prev) => ({ ...prev, [post.id]: activeSlide - 1 }))}
+                            className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white/85 text-black flex items-center justify-center shadow"
+                            aria-label="Previous photo"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                        )}
+                        {activeSlide < slides.length - 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setCarouselIdx((prev) => ({ ...prev, [post.id]: activeSlide + 1 }))}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white/85 text-black flex items-center justify-center shadow"
+                            aria-label="Next photo"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {post.taggedProducts && post.taggedProducts.length > 0 && (
+                      <span className="absolute bottom-3 left-3 w-7 h-7 rounded-full bg-black/70 text-white flex items-center justify-center">
+                        <ShoppingBag className="w-3.5 h-3.5" />
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Actions */}
+                  <div className="px-4 sm:px-0 pt-3">
+                    <div className="flex items-center">
+                      <div className="flex items-center gap-4 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => handleLike(post.id)}
+                          className="hover:opacity-60 transition-transform active:scale-90"
+                          aria-label={post.isLiked ? 'Unlike' : 'Like'}
+                        >
+                          <Heart className={`w-6 h-6 ${post.isLiked ? 'text-rose-500 fill-rose-500' : ''}`} strokeWidth={1.8} />
+                        </button>
+                        <button type="button" onClick={() => openComments(post)} className="hover:opacity-60" aria-label="Comment">
+                          <MessageCircle className="w-6 h-6 -scale-x-100" strokeWidth={1.8} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSharePost(post, false)}
+                          className="hover:opacity-60"
+                          aria-label="Share"
+                        >
+                          <Send className="w-6 h-6" strokeWidth={1.8} />
+                        </button>
+                      </div>
+                      {dotsFor(slides.length, activeSlide, post.videoUrl)}
+                      <div className="flex-1 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => handleBookmark(post)}
+                          className="hover:opacity-60"
+                          aria-label={post.isBookmarked ? 'Remove from saved' : 'Save'}
+                        >
+                          <Bookmark className={`w-6 h-6 ${post.isBookmarked ? 'fill-current' : ''}`} strokeWidth={1.8} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="mt-2.5 text-sm font-semibold tabular-nums">
+                      {compact(post.likesCount)} {post.likesCount === 1 ? 'like' : 'likes'}
+                    </p>
+
+                    {/* Caption */}
+                    <div className="mt-1 text-sm leading-snug">
+                      <button
+                        type="button"
+                        onClick={() => onSelectUsername(post.authorUsername)}
+                        className="font-semibold mr-1.5 hover:opacity-60"
+                      >
+                        {post.authorUsername}
+                      </button>
+                      {post.title && <span className="font-medium">{post.title}</span>}
+                      {post.title && post.caption ? ' — ' : ''}
+                      <span className={expandedCaptions[post.id] ? '' : 'line-clamp-2 inline'}>{post.caption}</span>
+                      {!expandedCaptions[post.id] && post.caption.length > 110 && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandedCaptions((prev) => ({ ...prev, [post.id]: true }))}
+                          className="ml-1 text-neutral-500"
+                        >
+                          more
+                        </button>
+                      )}
+                      {(post.hashtags?.length > 0 || (post.taggedCreatorUsernames?.length ?? 0) > 0) && (
+                        <span className="block mt-0.5">
+                          {post.taggedCreatorUsernames?.map((handle) => (
+                            <button
+                              key={handle}
+                              type="button"
+                              onClick={() => onSelectUsername(handle)}
+                              className="mr-1.5 text-sky-800 dark:text-sky-300 hover:underline"
+                            >
+                              @{handle}
+                            </button>
+                          ))}
+                          {post.hashtags?.map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => setActiveHashtag(tag)}
+                              className="mr-1.5 text-sky-800 dark:text-sky-300 hover:underline"
+                            >
+                              {tag}
+                            </button>
+                          ))}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Shop the look */}
+                    {post.taggedProducts && post.taggedProducts.length > 0 && (
+                      <div className="mt-3 flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                        {post.taggedProducts.map((prod) => (
+                          <button
+                            key={prod.id}
+                            type="button"
+                            onClick={() => handleTrackProductClick(prod)}
+                            className="flex items-center gap-2 shrink-0 max-w-[220px] pl-1 pr-3 py-1 rounded-lg border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-900"
+                          >
+                            <span className="w-9 h-9 rounded-md overflow-hidden bg-neutral-100 dark:bg-neutral-800 shrink-0">
+                              <MediaImage src={prod.imageUrl} alt={prod.name} className="w-full h-full object-cover" />
+                            </span>
+                            <span className="min-w-0 text-left">
+                              <span className="block text-xs font-semibold truncate">{prod.name}</span>
+                              <span className="block text-xs text-neutral-500 tabular-nums">
+                                ₹{prod.priceInr.toLocaleString('en-IN')}
+                              </span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Reactions */}
+                    <div className="mt-2 flex items-center gap-1">
+                      {['🔥', '✨', '💜', '👏'].map((emoji) => {
+                        const count = post.reactionsSummary?.[emoji] || 0;
+                        const active = post.myReaction === emoji;
+                        return (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => handleReact(post.id, emoji)}
+                            className={`px-2 py-0.5 rounded-full text-xs transition-colors ${
+                              active
+                                ? 'bg-violet-100 dark:bg-violet-950/60 font-semibold'
+                                : 'hover:bg-neutral-100 dark:hover:bg-neutral-900'
+                            }`}
+                            aria-label={`React ${emoji}`}
+                          >
+                            {emoji}
+                            {count > 0 && <span className="ml-0.5 tabular-nums text-neutral-500">{count}</span>}
+                          </button>
+                        );
+                      })}
+                      {reactionTotal > 0 && <span className="text-xs text-neutral-500 ml-1">{reactionTotal} reactions</span>}
+                    </div>
+
+                    {post.commentsCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => openComments(post)}
+                        className="mt-1 block text-sm text-neutral-500"
+                      >
+                        View all {compact(post.commentsCount)} comments
+                      </button>
+                    ) : (
+                      <button type="button" onClick={() => openComments(post)} className="mt-1 block text-sm text-neutral-500">
+                        Add a comment…
+                      </button>
+                    )}
+                    <p className="mt-1 text-[11px] uppercase tracking-wide text-neutral-400 tabular-nums">
+                      {compact(post.impressionsCount)} views
+                    </p>
+                  </div>
+                </article>
+              );
+            })
+          )}
+
+          {hasMore && !loading && (
+            <div className="py-6 text-center">
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={() => loadFeed(true)}
+                className="text-sm font-semibold text-violet-600 hover:text-violet-800 dark:text-violet-400 disabled:opacity-50"
+              >
+                {loadingMore ? 'Loading…' : 'Load more posts'}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Right column: account + suggestions */}
+      <aside className="hidden lg:block w-[320px] shrink-0 pt-6">
+        <div className="sticky top-8 space-y-6">
+          {currentUser ? (
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onSelectUsername(currentUser.username)}
+                className="w-11 h-11 rounded-full overflow-hidden bg-neutral-200 dark:bg-neutral-800 shrink-0"
+              >
+                <MediaImage
+                  src={currentUser.avatarUrl}
+                  alt={currentUser.displayName}
+                  className="w-full h-full object-cover"
+                  fallbackLabel={currentUser.displayName[0]}
+                />
+              </button>
+              <div className="min-w-0 flex-1 leading-tight">
                 <button
                   type="button"
-                  disabled={loadingMore}
-                  onClick={() => loadFeed(true)}
-                  className="px-6 py-2.5 text-xs font-medium border border-[#D7D0C5] dark:border-zinc-700 rounded-md hover:bg-[#EFEAE2] dark:hover:bg-zinc-900 disabled:opacity-50"
+                  onClick={() => onSelectUsername(currentUser.username)}
+                  className="block text-sm font-semibold truncate"
                 >
-                  {loadingMore ? 'Loading more looks...' : 'Load More Looks'}
+                  {currentUser.username}
                 </button>
+                <p className="text-sm text-neutral-500 truncate">{currentUser.displayName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenAiStylist}
+                className="text-xs font-semibold text-violet-600 hover:text-violet-800 dark:text-violet-400 shrink-0"
+              >
+                AI Stylist
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4">
+              <p className="text-sm font-semibold">Join FashionVerse</p>
+              <p className="mt-1 text-xs text-neutral-500">Share looks, build your wardrobe and get AI styling.</p>
+              <button
+                type="button"
+                onClick={onRequireSignIn}
+                className="mt-3 w-full py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold"
+              >
+                Log in
+              </button>
+            </div>
+          )}
+
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <p className="text-sm font-semibold text-neutral-500">Suggested for you</p>
+              <button type="button" onClick={onOpenDiscover} className="text-xs font-semibold hover:opacity-60">
+                See all
+              </button>
+            </div>
+            {recommendedCreators.length === 0 ? (
+              <p className="text-xs text-neutral-500">You're all caught up.</p>
+            ) : (
+              <div className="space-y-3">
+                {recommendedCreators.slice(0, 5).map((c) => (
+                  <div key={c.id} className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onSelectUsername(c.username)}
+                      className="w-11 h-11 rounded-full overflow-hidden bg-neutral-200 dark:bg-neutral-800 shrink-0"
+                    >
+                      <MediaImage
+                        src={c.avatarUrl}
+                        alt={c.displayName}
+                        className="w-full h-full object-cover"
+                        fallbackLabel={c.displayName[0]}
+                      />
+                    </button>
+                    <div className="min-w-0 flex-1 leading-tight">
+                      <button
+                        type="button"
+                        onClick={() => onSelectUsername(c.username)}
+                        className="flex items-center gap-1 text-sm font-semibold truncate"
+                      >
+                        <span className="truncate">{c.username}</span>
+                        {c.isVerified && <BadgeCheck className="w-3.5 h-3.5 text-white fill-sky-500 shrink-0" />}
+                      </button>
+                      <p className="text-xs text-neutral-500 truncate">
+                        {c.location ? `${c.location} · ` : ''}
+                        {compact(c.followersCount)} followers
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleFollow(c.id)}
+                      className={`text-xs font-semibold shrink-0 ${
+                        c.isFollowing ? 'text-neutral-500' : 'text-violet-600 hover:text-violet-800 dark:text-violet-400'
+                      }`}
+                    >
+                      {c.isFollowing ? 'Following' : 'Follow'}
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
           </div>
 
-          {/* Discovery Sidebar: Who to Follow + Trending Hashtags */}
-          <aside className="lg:col-span-4 space-y-6">
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="font-editorial text-xl font-semibold">Who to Follow</h3>
-                <button
-                  type="button"
-                  onClick={onOpenDiscover}
-                  className="text-xs text-violet-700 dark:text-violet-400 hover:underline"
-                >
-                  Directory
-                </button>
-              </div>
-              {recommendedCreators.length === 0 ? (
-                <p className="text-xs text-[#6E6963] dark:text-zinc-400">
-                  All featured members loaded.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {recommendedCreators.map((c) => (
-                    <div
-                      key={c.id}
-                      className="flex items-center justify-between gap-2.5 pb-3 border-b border-[#EFEAE2] dark:border-zinc-800 last:border-none last:pb-0"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onSelectUsername(c.username)}
-                        className="flex items-center gap-2.5 min-w-0 text-left group"
-                      >
-                        <div className="w-9 h-9 rounded-full overflow-hidden bg-[#EFEAE2] dark:bg-zinc-800 shrink-0">
-                          <MediaImage
-                            src={c.avatarUrl}
-                            alt={c.displayName}
-                            className="w-full h-full object-cover"
-                            fallbackLabel={c.displayName[0]}
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold truncate group-hover:text-violet-700 dark:group-hover:text-violet-400">
-                            {c.displayName}
-                            {c.isVerified ? ' · Verified' : ''}
-                          </p>
-                          <p className="text-[11px] text-[#6E6963] dark:text-zinc-400 truncate">
-                            @{c.username} · {c.followersCount} followers
-                          </p>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleFollow(c.id)}
-                        className={`px-2.5 py-1 text-xs font-medium rounded-md border shrink-0 transition-colors ${
-                          c.isFollowing
-                            ? 'border-[#D7D0C5] dark:border-zinc-700 text-[#57524C] dark:text-zinc-300'
-                            : 'border-violet-700 text-violet-700 dark:text-violet-400 hover:bg-violet-50 dark:hover:bg-violet-950/30'
-                        }`}
-                      >
-                        {c.isFollowing ? 'Following' : 'Follow'}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
-              <h3 className="font-editorial text-xl font-semibold flex items-center gap-1.5">
-                <Hash className="w-4 h-4 text-violet-700 dark:text-violet-400" />
-                Trending Hashtags
-              </h3>
-              <div className="flex flex-wrap gap-2">
+          {trendingHashtags.length > 0 && (
+            <div>
+              <p className="text-sm font-semibold text-neutral-500 mb-3">Trending</p>
+              <div className="flex flex-wrap gap-x-3 gap-y-1.5">
                 {trendingHashtags.map((item) => (
                   <button
                     key={item.tag}
                     type="button"
                     onClick={() => setActiveHashtag(activeHashtag === item.tag ? '' : item.tag)}
-                    className={`px-2.5 py-1 text-xs rounded-md border transition-colors ${
+                    className={`text-sm ${
                       activeHashtag === item.tag
-                        ? 'border-violet-700 bg-violet-700 text-white'
-                        : 'border-[#E7E2DA] dark:border-zinc-800 text-[#57524C] dark:text-zinc-300 hover:border-violet-700'
+                        ? 'font-semibold text-violet-600 dark:text-violet-400'
+                        : 'text-sky-800 dark:text-sky-300 hover:underline'
                     }`}
                   >
-                    {item.tag} ({item.count})
+                    {item.tag}
+                    <span className="ml-1 text-xs text-neutral-400 tabular-nums">{compact(item.count)}</span>
                   </button>
                 ))}
               </div>
             </div>
-          </aside>
+          )}
+
+          <p className="text-[11px] text-neutral-400 leading-relaxed">
+            About · Help · Privacy · Terms · Creators · Brands
+            <br />© {new Date().getFullYear()} FASHIONVERSE
+          </p>
         </div>
-      </section>
+      </aside>
+    </div>
 
       {/* Create Post Modal */}
       {composerOpen && (

@@ -1,7 +1,8 @@
+// Must be the first import: route modules connect to the database as soon as they are imported.
+import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
 import { authRouter } from './src/routes/authRoutes.ts';
 import { socialRouter } from './src/routes/socialRoutes.ts';
@@ -13,7 +14,6 @@ import { adminRouter } from './src/routes/adminRoutes.ts';
 import { aiRateLimiter, writeRateLimiter } from './src/middleware/rateLimit.ts';
 import { fashionVerseOpenApiSpec } from './src/lib/openapi.ts';
 
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

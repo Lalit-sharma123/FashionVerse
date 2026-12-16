@@ -1,18 +1,7 @@
-import { GoogleGenAI } from '@google/genai';
 import { eq, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { aiCredits, aiRequests } from '../db/schema.ts';
-
-function getAiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in Secrets. Please configure your Gemini API key.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-}
+import { generateJson } from './llmClient.ts';
 
 export async function consumeAiCredit(userId: number, cost = 1): Promise<number> {
   const existing = await db.select().from(aiCredits).where(eq(aiCredits.userId, userId)).limit(1);
@@ -62,41 +51,32 @@ export async function runAiStylistChat(params: {
   wardrobeSummary: string;
   userPreferences: string;
 }) {
-  const ai = getAiClient();
-  const interaction = await ai.interactions.create({
-    model: 'gemini-4-hydrogen',
-    system_instruction:
+  const result = await generateJson({
+    schemaName: 'stylist_advice',
+    system:
       'You are FashionVerse AI Personal Stylist—an editorial, inclusive, constructive fashion advisor for Indian and global fashion. Recommend cohesive outfits, color harmonies, footwear, and accessories. Never infer sensitive personal attributes or make discriminatory remarks. Return concise, practical styling guidance.',
-    input: `User profile & preferences: ${params.userPreferences}\nUser digital wardrobe items: ${params.wardrobeSummary}\n\nRequest: ${params.message}`,
-    store: false,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
-        type: 'object',
-        properties: {
-          headline: { type: 'string' },
-          advice: { type: 'string' },
-          recommendedColors: { type: 'array', items: { type: 'string' } },
-          outfitPieces: { type: 'array', items: { type: 'string' } },
-          footwearAndAccessories: { type: 'array', items: { type: 'string' } },
-          stylingTips: { type: 'array', items: { type: 'string' } },
-        },
-        required: [
-          'headline',
-          'advice',
-          'recommendedColors',
-          'outfitPieces',
-          'footwearAndAccessories',
-          'stylingTips',
-        ],
+    prompt: `User profile & preferences: ${params.userPreferences}\nUser digital wardrobe items: ${params.wardrobeSummary}\n\nRequest: ${params.message}`,
+    schema: {
+      type: 'object',
+      properties: {
+        headline: { type: 'string' },
+        advice: { type: 'string' },
+        recommendedColors: { type: 'array', items: { type: 'string' } },
+        outfitPieces: { type: 'array', items: { type: 'string' } },
+        footwearAndAccessories: { type: 'array', items: { type: 'string' } },
+        stylingTips: { type: 'array', items: { type: 'string' } },
       },
+      required: [
+        'headline',
+        'advice',
+        'recommendedColors',
+        'outfitPieces',
+        'footwearAndAccessories',
+        'stylingTips',
+      ],
     },
   });
-
-  const text = interaction.output_text?.trim();
-  if (!text) throw new Error('AI Stylist returned an empty response.');
-  return JSON.parse(text) as Record<string, unknown>;
+  return result as unknown as Record<string, unknown>;
 }
 
 export async function runAiOutfitGenerator(params: {
@@ -108,51 +88,42 @@ export async function runAiOutfitGenerator(params: {
   wardrobeList: string;
   catalogSummary: string;
 }) {
-  const ai = getAiClient();
-  const interaction = await ai.interactions.create({
-    model: 'gemini-4-hydrogen',
-    system_instruction:
+  const result = await generateJson({
+    schemaName: 'outfit_look',
+    system:
       'You are an editorial fashion curator generating structured outfit looks combining the user wardrobe and available catalog items. Keep recommendations practical, weather-aware, and budget-respecting.',
-    input: `Occasion: ${params.occasion}
+    prompt: `Occasion: ${params.occasion}
 Style: ${params.style}
 Budget (INR): ${params.budgetInr}
 Weather: ${params.weather}
 Color preference: ${params.colorPreference}
 User wardrobe: ${params.wardrobeList}
 Platform catalog items: ${params.catalogSummary}`,
-    store: false,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
-        type: 'object',
-        properties: {
-          lookTitle: { type: 'string' },
-          primaryOutfit: { type: 'string' },
-          colorPalette: { type: 'array', items: { type: 'string' } },
-          footwear: { type: 'string' },
-          accessories: { type: 'array', items: { type: 'string' } },
-          alternativeLook: { type: 'string' },
-          stylingNotes: { type: 'string' },
-          matchedProductNames: { type: 'array', items: { type: 'string' } },
-        },
-        required: [
-          'lookTitle',
-          'primaryOutfit',
-          'colorPalette',
-          'footwear',
-          'accessories',
-          'alternativeLook',
-          'stylingNotes',
-          'matchedProductNames',
-        ],
+    schema: {
+      type: 'object',
+      properties: {
+        lookTitle: { type: 'string' },
+        primaryOutfit: { type: 'string' },
+        colorPalette: { type: 'array', items: { type: 'string' } },
+        footwear: { type: 'string' },
+        accessories: { type: 'array', items: { type: 'string' } },
+        alternativeLook: { type: 'string' },
+        stylingNotes: { type: 'string' },
+        matchedProductNames: { type: 'array', items: { type: 'string' } },
       },
+      required: [
+        'lookTitle',
+        'primaryOutfit',
+        'colorPalette',
+        'footwear',
+        'accessories',
+        'alternativeLook',
+        'stylingNotes',
+        'matchedProductNames',
+      ],
     },
   });
-
-  const text = interaction.output_text?.trim();
-  if (!text) throw new Error('Outfit generator returned an empty response.');
-  return JSON.parse(text) as Record<string, unknown>;
+  return result as unknown as Record<string, unknown>;
 }
 
 export async function runAiOutfitImageAnalysis(params: {
@@ -160,61 +131,39 @@ export async function runAiOutfitImageAnalysis(params: {
   mimeType?: string;
   description?: string;
 }) {
-  const ai = getAiClient();
-  const inputBlocks: Array<
-    | { type: 'image'; mime_type: string; data: string }
-    | { type: 'text'; text: string }
-  > = [];
+  const image =
+    params.base64Image && params.mimeType ? { base64: params.base64Image, mimeType: params.mimeType } : undefined;
+  const promptText =
+    params.description ||
+      'Analyze the garments, main colors, patterns, accessories, and overall fashion style category in this outfit photo. Give constructive styling elevation tips.';
 
-  if (params.base64Image && params.mimeType) {
-    inputBlocks.push({
-      type: 'image',
-      mime_type: params.mimeType,
-      data: params.base64Image,
-    });
-  }
-
-  inputBlocks.push({
-    type: 'text',
-    text:
-      params.description ||
-      'Analyze the garments, main colors, patterns, accessories, and overall fashion style category in this outfit photo. Give constructive styling elevation tips.',
-  });
-
-  const interaction = await ai.interactions.create({
-    model: 'gemini-4-hydrogen',
-    system_instruction:
+  const result = await generateJson({
+    schemaName: 'outfit_analysis',
+    system:
       'Analyze clothing items, color palette, patterns, accessories, and style category objectively and constructively. Never infer personal demographics or sensitive attributes.',
-    input: inputBlocks,
-    store: false,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
-        type: 'object',
-        properties: {
-          detectedItems: { type: 'array', items: { type: 'string' } },
-          mainColors: { type: 'array', items: { type: 'string' } },
-          patternInfo: { type: 'string' },
-          styleCategory: { type: 'string' },
-          accessories: { type: 'array', items: { type: 'string' } },
-          constructiveSuggestions: { type: 'array', items: { type: 'string' } },
-        },
-        required: [
-          'detectedItems',
-          'mainColors',
-          'patternInfo',
-          'styleCategory',
-          'accessories',
-          'constructiveSuggestions',
-        ],
+    prompt: promptText,
+    image,
+    schema: {
+      type: 'object',
+      properties: {
+        detectedItems: { type: 'array', items: { type: 'string' } },
+        mainColors: { type: 'array', items: { type: 'string' } },
+        patternInfo: { type: 'string' },
+        styleCategory: { type: 'string' },
+        accessories: { type: 'array', items: { type: 'string' } },
+        constructiveSuggestions: { type: 'array', items: { type: 'string' } },
       },
+      required: [
+        'detectedItems',
+        'mainColors',
+        'patternInfo',
+        'styleCategory',
+        'accessories',
+        'constructiveSuggestions',
+      ],
     },
   });
-
-  const text = interaction.output_text?.trim();
-  if (!text) throw new Error('Outfit analysis returned an empty response.');
-  return JSON.parse(text) as Record<string, unknown>;
+  return result as unknown as Record<string, unknown>;
 }
 
 export async function runAiVisualSearch(params: {
@@ -223,52 +172,31 @@ export async function runAiVisualSearch(params: {
   mimeType?: string;
   catalogItems: Array<{ id: number; name: string; category: string; colors: string[]; priceInr: number }>;
 }) {
-  const ai = getAiClient();
-  const inputBlocks: Array<
-    | { type: 'image'; mime_type: string; data: string }
-    | { type: 'text'; text: string }
-  > = [];
-
-  if (params.base64Image && params.mimeType) {
-    inputBlocks.push({
-      type: 'image',
-      mime_type: params.mimeType,
-      data: params.base64Image,
-    });
-  }
-
-  inputBlocks.push({
-    type: 'text',
-    text: `Visual fashion search query: "${params.queryText}".\nAvailable catalog products: ${JSON.stringify(
+  const image =
+    params.base64Image && params.mimeType ? { base64: params.base64Image, mimeType: params.mimeType } : undefined;
+  const promptText =
+    `Visual fashion search query: "${params.queryText}".\nAvailable catalog products: ${JSON.stringify(
       params.catalogItems,
-    )}\nIdentify the visual attributes (silhouette, fabric, colors, occasion) and return the most relevant product IDs ranked by similarity.`,
-  });
+    )}\nIdentify the visual attributes (silhouette, fabric, colors, occasion) and return the most relevant product IDs ranked by similarity.`;
 
-  const interaction = await ai.interactions.create({
-    model: 'gemini-4-hydrogen',
-    system_instruction:
+  const result = await generateJson({
+    schemaName: 'visual_search',
+    system:
       'Match fashion inspiration images or style descriptions to the closest catalog items by silhouette, color, category, and aesthetic.',
-    input: inputBlocks,
-    store: false,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
-        type: 'object',
-        properties: {
-          detectedAesthetic: { type: 'string' },
-          dominantColors: { type: 'array', items: { type: 'string' } },
-          matchedProductIds: { type: 'array', items: { type: 'integer' } },
-          matchReasoning: { type: 'string' },
-        },
-        required: ['detectedAesthetic', 'dominantColors', 'matchedProductIds', 'matchReasoning'],
+    prompt: promptText,
+    image,
+    schema: {
+      type: 'object',
+      properties: {
+        detectedAesthetic: { type: 'string' },
+        dominantColors: { type: 'array', items: { type: 'string' } },
+        matchedProductIds: { type: 'array', items: { type: 'integer' } },
+        matchReasoning: { type: 'string' },
       },
+      required: ['detectedAesthetic', 'dominantColors', 'matchedProductIds', 'matchReasoning'],
     },
   });
-
-  const text = interaction.output_text?.trim();
-  if (!text) throw new Error('Visual search returned an empty response.');
-  return JSON.parse(text) as {
+  return result as unknown as {
     detectedAesthetic: string;
     dominantColors: string[];
     matchedProductIds: number[];
@@ -281,53 +209,32 @@ export async function runAiWardrobeClassify(params: {
   mimeType?: string;
   description: string;
 }) {
-  const ai = getAiClient();
-  const inputBlocks: Array<
-    | { type: 'image'; mime_type: string; data: string }
-    | { type: 'text'; text: string }
-  > = [];
+  const image =
+    params.base64Image && params.mimeType ? { base64: params.base64Image, mimeType: params.mimeType } : undefined;
+  const promptText =
+    `Classify this wardrobe garment into exactly one of [Shirts, T-shirts, Jeans, Trousers, Dresses, Skirts, Jackets, Coats, Shoes, Bags, Accessories, Ethnic Wear, Sportswear, Watches]. Garment details: "${params.description}". Suggest a concise item name, primary color, fabric composition, fashion styleTag, 3-5 style tags, and a pairing tip.`;
 
-  if (params.base64Image && params.mimeType) {
-    inputBlocks.push({
-      type: 'image',
-      mime_type: params.mimeType,
-      data: params.base64Image,
-    });
-  }
-
-  inputBlocks.push({
-    type: 'text',
-    text: `Classify this wardrobe garment into exactly one of [Shirts, T-shirts, Jeans, Trousers, Dresses, Skirts, Jackets, Coats, Shoes, Bags, Accessories, Ethnic Wear, Sportswear, Watches]. Garment details: "${params.description}". Suggest a concise item name, primary color, fabric composition, fashion styleTag, 3-5 style tags, and a pairing tip.`,
-  });
-
-  const interaction = await ai.interactions.create({
-    model: 'gemini-4-hydrogen',
-    system_instruction:
+  const result = await generateJson({
+    schemaName: 'wardrobe_item',
+    system:
       'You are a digital wardrobe cataloger. Return clean, structured garment classification attributes suitable for manual review.',
-    input: inputBlocks,
-    store: false,
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
-        type: 'object',
-        properties: {
-          suggestedName: { type: 'string' },
-          category: { type: 'string' },
-          color: { type: 'string' },
-          fabric: { type: 'string' },
-          styleTag: { type: 'string' },
-          tags: { type: 'array', items: { type: 'string' } },
-          pairingTip: { type: 'string' },
-        },
-        required: ['suggestedName', 'category', 'color', 'fabric', 'styleTag', 'tags', 'pairingTip'],
+    prompt: promptText,
+    image,
+    schema: {
+      type: 'object',
+      properties: {
+        suggestedName: { type: 'string' },
+        category: { type: 'string' },
+        color: { type: 'string' },
+        fabric: { type: 'string' },
+        styleTag: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } },
+        pairingTip: { type: 'string' },
       },
+      required: ['suggestedName', 'category', 'color', 'fabric', 'styleTag', 'tags', 'pairingTip'],
     },
   });
-
-  const text = interaction.output_text?.trim();
-  if (!text) throw new Error('Wardrobe classification returned an empty response.');
-  return JSON.parse(text) as {
+  return result as unknown as {
     suggestedName: string;
     category: string;
     color: string;

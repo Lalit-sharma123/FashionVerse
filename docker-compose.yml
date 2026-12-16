@@ -1,0 +1,167 @@
+# FashionVerse: the whole project (web app + Python API + workers + databases) on one host.
+#
+#   cp .env.example .env                    # web app settings (your GPU model URLs)
+#   cp backend/.env.example backend/.env    # API settings (secrets, payments, ...)
+#   docker compose up -d --build
+#
+#   Web app:          http://localhost:3000
+#   Python API:       http://localhost:8000/api/v1   (Swagger: http://localhost:8000/docs)
+#
+# Database migrations and table creation run automatically before the apps start.
+# Optional AI microservice + Ollama:  docker compose --profile ai up -d
+# Models served on this machine (outside Docker) are reachable as http://host.docker.internal:<port>/v1
+name: fashionverse
+
+x-backend: &backend
+  build: ./backend
+  env_file:
+    - path: ./backend/.env
+      required: false
+  environment:
+    DATABASE_URL: postgresql+asyncpg://fashionverse:${POSTGRES_PASSWORD:-fashionverse}@postgres:5432/fashionverse
+    REDIS_URL: redis://redis:6379/0
+    QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+  restart: unless-stopped
+  volumes:
+    - media:/app/uploads
+    # Private files (verification documents, try-on photos): shared by api and worker, never served by nginx.
+    - media_private:/app/uploads_private
+
+x-after-migrate: &after-migrate
+  postgres: { condition: service_healthy }
+  redis: { condition: service_healthy }
+  migrate: { condition: service_completed_successfully }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: fashionverse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fashionverse}
+      POSTGRES_DB: fashionverse
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Creates the web app's database (fashionverse_web) the first time the volume is initialised.
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fashionverse"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.4
+    volumes: [qdrantdata:/qdrant/storage]
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Python API (backend/)
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
+  api:
+    <<: *backend
+    depends_on: *after-migrate
+    expose: ["8000"]
+
+  worker:
+    <<: *backend
+    depends_on: *after-migrate
+    command: ["celery", "-A", "app.tasks.celery_app", "worker", "-l", "info", "-Q", "default,notifications,ai",
+              "--concurrency", "4"]
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.tasks.celery_app inspect ping -d celery@$$HOSTNAME || exit 1"]
+      interval: 60s
+      timeout: 20s
+
+  beat:
+    <<: *backend
+    depends_on: *after-migrate
+    command: ["celery", "-A", "app.tasks.celery_app", "beat", "-l", "info",
+              "--schedule", "/tmp/celerybeat-schedule"]
+    healthcheck: { disable: true }   # no HTTP server; the image's API healthcheck does not apply
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports: ["${API_PORT:-8000}:80"]
+    volumes:
+      - ./infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - media:/srv/media:ro
+    depends_on: [api]
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Web app (repo root: React + Express)
+  web-db-push:
+    build: .
+    env_file:
+      - path: ./.env
+        required: false
+    environment:
+      DATABASE_URL: postgres://fashionverse:${POSTGRES_PASSWORD:-fashionverse}@postgres:5432/fashionverse_web
+    # Creates/updates the web app's tables. If a change would drop data, drizzle-kit refuses: run it by hand then.
+    command: ["npx", "drizzle-kit", "push", "--config", "src/db/drizzle.config.ts"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  web:
+    build: .
+    env_file:
+      - path: ./.env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgres://fashionverse:${POSTGRES_PASSWORD:-fashionverse}@postgres:5432/fashionverse_web
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["${WEB_PORT:-3000}:3000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      web-db-push: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Optional AI stack
+  ai-service:
+    build: ./ai_service
+    profiles: ["ai"]
+    # Backend reaches it with AI_SERVICE_URL=http://ai-service:8100 (set in backend/.env).
+    environment:
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
+      AI_DEVICE: ${AI_DEVICE:-cpu}
+      HF_TOKEN: ${HF_TOKEN:-}
+      RMBG_MODEL: ${RMBG_MODEL:-}
+      DETECTOR_WEIGHTS: ${DETECTOR_WEIGHTS:-}
+      TRYON_ENDPOINT: ${TRYON_ENDPOINT:-}
+    volumes: [hfcache:/root/.cache/huggingface]
+    expose: ["8100"]
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    volumes: [ollama:/root/.ollama]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  qdrantdata:
+  ollama:
+  hfcache:
+  media:
+  media_private:

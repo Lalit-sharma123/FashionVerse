@@ -1,0 +1,40 @@
+cd ~/FashionVerse
+cp backend/.env.example backend/.env
+# in backend/.env set:  PAYMENT_PROVIDER=fake   and   BOOTSTRAP_ADMIN_EMAIL=you@example.com
+docker compose up -d --build
+docker compose run --rm migrate          # creates the tables
+
+
+cd ~/FashionVerse/backend
+uv sync
+cp .env.example .env                     # same two edits as above
+# Postgres + Redis (your existing fashionverse-pg container on port 55432 works too:
+#   DATABASE_URL=postgresql+asyncpg://fashionverse:fashionverse@localhost:55432/fashionverse)
+docker run -d --name fv-pg -e POSTGRES_USER=fashionverse -e POSTGRES_PASSWORD=fashionverse \
+  -e POSTGRES_DB=fashionverse -p 5432:5432 postgres:16-alpine
+docker run -d --name fv-redis -p 6379:6379 redis:7-alpine
+
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload                          # http://localhost:8000/docs
+uv run celery -A app.tasks.celery_app worker -B -l info       # second terminal: background jobs
+
+
+
+
+
+cd ~/FashionVerse
+npm install
+cp .env.example .env      # needs a real GEMINI_API_KEY and Firebase config to work fully
+npm run dev               # http://localhost:3000
+
+
+
+#######using the docker 
+
+
+
+cp .env.example .env                    # web app settings: put your GPU model URLs here
+cp backend/.env.example backend/.env    # API settings: secrets, payments, LLM_*
+docker compose up -d --build
+
+

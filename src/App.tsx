@@ -1,5 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
+import {
+  Compass,
+  Home,
+  LogIn,
+  Menu,
+  MessageCircle,
+  Moon,
+  PlusSquare,
+  Settings,
+  Shirt,
+  ShoppingBag,
+  Sparkles,
+  Sun,
+  User,
+} from 'lucide-react';
 import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase.ts';
 import type { UserProfile } from './types/fashionverse.ts';
 import { FeedView } from './components/FeedView.tsx';
@@ -10,8 +25,18 @@ import { MarketplacePortalsView } from './components/MarketplacePortalsView.tsx'
 import { AccountModal } from './components/AccountModal.tsx';
 import { UserProfileView } from './components/UserProfileView.tsx';
 import { OnboardingModal } from './components/OnboardingModal.tsx';
+import { MediaImage } from './components/MediaImage.tsx';
 
 type SectionId = 'feed' | 'discover' | 'wardrobe' | 'ai-stylist' | 'marketplace' | 'profile';
+type Portal = 'creator' | 'brand' | 'stylists' | 'community' | 'messages' | 'admin';
+
+interface NavEntry {
+  key: string;
+  label: string;
+  icon: ComponentType<{ className?: string; strokeWidth?: number }>;
+  active: boolean;
+  onClick: () => void;
+}
 
 export default function App() {
   const [section, setSection] = useState<SectionId>('feed');
@@ -26,10 +51,11 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [marketplacePortal, setMarketplacePortal] = useState<
-    'creator' | 'brand' | 'stylists' | 'community' | 'messages' | 'admin'
-  >('creator');
+  const [marketplacePortal, setMarketplacePortal] = useState<Portal>('creator');
+  const [portalKey, setPortalKey] = useState(0);
   const [messageRecipientId, setMessageRecipientId] = useState<number | null>(null);
+  const [composeRequest, setComposeRequest] = useState(0);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [authError, setAuthError] = useState('');
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     return typeof window !== 'undefined' && localStorage.getItem('fv_theme') === 'dark';
@@ -37,13 +63,8 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (darkMode) {
-      root.classList.add('dark');
-      localStorage.setItem('fv_theme', 'dark');
-    } else {
-      root.classList.remove('dark');
-      localStorage.setItem('fv_theme', 'light');
-    }
+    root.classList.toggle('dark', darkMode);
+    localStorage.setItem('fv_theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
 
   const loadAccount = async () => {
@@ -90,12 +111,24 @@ export default function App() {
     setCurrentUser(null);
     setAccountOpen(false);
     setOnboardingOpen(false);
+    setMoreOpen(false);
+  };
+
+  const go = (next: SectionId) => {
+    setSection(next);
+    setMoreOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const openUserProfile = (username: string) => {
     setViewedUsername(username);
-    setSection('profile');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    go('profile');
+  };
+
+  const openPortal = (portal: Portal) => {
+    setMarketplacePortal(portal);
+    setPortalKey((k) => k + 1); // remount so the portal switch takes effect even when already on the page
+    go('marketplace');
   };
 
   const handleMessageUser = (userId: number) => {
@@ -104,197 +137,278 @@ export default function App() {
       return;
     }
     setMessageRecipientId(userId);
-    setMarketplacePortal('messages');
-    setSection('marketplace');
+    openPortal('messages');
   };
 
-  const navItems: Array<{ id: SectionId; label: string }> = [
-    { id: 'feed', label: 'Feed' },
-    { id: 'discover', label: 'Discover' },
-    { id: 'wardrobe', label: 'Wardrobe' },
-    { id: 'ai-stylist', label: 'AI Stylist' },
-    { id: 'marketplace', label: 'Marketplace' },
-    { id: 'profile', label: currentUser ? 'Profile' : 'Creators' },
+  const handleCreate = () => {
+    if (!currentUser) {
+      void handleSignIn();
+      return;
+    }
+    go('feed');
+    setComposeRequest((n) => n + 1);
+  };
+
+  const ownProfile = () => openUserProfile(currentUser?.username || 'ananyamehta');
+  const onMessages = section === 'marketplace' && marketplacePortal === 'messages';
+  const onOwnProfile = section === 'profile' && viewedUsername === (currentUser?.username || 'ananyamehta');
+
+  const primaryNav: NavEntry[] = [
+    { key: 'home', label: 'Home', icon: Home, active: section === 'feed', onClick: () => go('feed') },
+    { key: 'explore', label: 'Explore', icon: Compass, active: section === 'discover', onClick: () => go('discover') },
+    { key: 'stylist', label: 'AI Stylist', icon: Sparkles, active: section === 'ai-stylist', onClick: () => go('ai-stylist') },
+    { key: 'messages', label: 'Messages', icon: MessageCircle, active: onMessages, onClick: () => openPortal('messages') },
+    { key: 'wardrobe', label: 'Wardrobe', icon: Shirt, active: section === 'wardrobe', onClick: () => go('wardrobe') },
+    {
+      key: 'market',
+      label: 'Marketplace',
+      icon: ShoppingBag,
+      active: section === 'marketplace' && !onMessages,
+      onClick: () => openPortal('creator'),
+    },
+    { key: 'create', label: 'Create', icon: PlusSquare, active: false, onClick: handleCreate },
   ];
 
+  const avatar = (size: string, ring: boolean) =>
+    currentUser ? (
+      <span
+        className={`${size} rounded-full overflow-hidden shrink-0 bg-neutral-200 dark:bg-neutral-800 ${
+          ring ? 'ring-2 ring-offset-2 ring-neutral-900 dark:ring-white ring-offset-white dark:ring-offset-black' : ''
+        }`}
+      >
+        <MediaImage
+          src={currentUser.avatarUrl}
+          alt={currentUser.displayName}
+          className="w-full h-full object-cover"
+          fallbackLabel={currentUser.displayName[0]}
+        />
+      </span>
+    ) : (
+      <User className={size} strokeWidth={onOwnProfile ? 2.6 : 1.8} />
+    );
+
+  const navButton = (item: NavEntry) => {
+    const Icon = item.icon;
+    return (
+      <button
+        key={item.key}
+        type="button"
+        onClick={item.onClick}
+        className={`group w-full flex items-center gap-4 p-3 rounded-lg transition-colors hover:bg-neutral-100 dark:hover:bg-neutral-900 ${
+          item.active ? 'font-bold' : 'font-normal'
+        }`}
+        aria-current={item.active ? 'page' : undefined}
+        title={item.label}
+      >
+        <Icon
+          className="w-6 h-6 shrink-0 transition-transform group-hover:scale-105"
+          strokeWidth={item.active ? 2.6 : 1.8}
+        />
+        <span className="hidden xl:inline text-[15px]">{item.label}</span>
+      </button>
+    );
+  };
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAF8F5] text-[#141312] dark:bg-[#0B0B0D] dark:text-[#F5F3EF] transition-colors">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-40 bg-[#FAF8F5]/95 dark:bg-[#0B0B0D]/95 backdrop-blur-sm border-b border-[#E7E2DA] dark:border-zinc-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
+    <div className="min-h-screen bg-white text-neutral-900 dark:bg-black dark:text-neutral-100 transition-colors">
+      {/* Desktop / tablet sidebar: icons on md, icons + labels on xl */}
+      <aside className="hidden md:flex fixed inset-y-0 left-0 z-40 w-[72px] xl:w-[244px] flex-col border-r border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black px-3 pt-6 pb-5">
+        <button type="button" onClick={() => go('feed')} className="px-3 mb-8 h-10 flex items-center text-left">
+          <span className="hidden xl:inline font-editorial text-[28px] font-semibold tracking-tight leading-none">
+            FashionVerse
+          </span>
+          <span className="xl:hidden font-editorial text-[28px] font-bold leading-none">F</span>
+        </button>
+
+        <nav className="flex-1 space-y-1">
+          {primaryNav.map(navButton)}
           <button
             type="button"
-            onClick={() => setSection('feed')}
-            className="font-editorial text-2xl font-semibold tracking-tight whitespace-nowrap shrink-0 text-left"
+            onClick={ownProfile}
+            className={`group w-full flex items-center gap-4 p-3 rounded-lg transition-colors hover:bg-neutral-100 dark:hover:bg-neutral-900 ${
+              onOwnProfile ? 'font-bold' : ''
+            }`}
+            title="Profile"
           >
-            FashionVerse
+            {avatar('w-6 h-6', onOwnProfile && Boolean(currentUser))}
+            <span className="hidden xl:inline text-[15px]">Profile</span>
           </button>
+        </nav>
 
-          {/* Zone 2: Concise single-line navigation links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
-            {navItems.map((navItem) => (
-              <button
-                key={navItem.id}
-                type="button"
-                onClick={() => {
-                  if (navItem.id === 'profile') {
-                    openUserProfile(currentUser?.username || 'ananyamehta');
-                  } else {
-                    setSection(navItem.id);
-                  }
-                }}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                  section === navItem.id
-                    ? 'border-violet-700 text-[#141312] dark:text-white'
-                    : 'border-transparent text-[#6E6963] dark:text-zinc-400 hover:text-[#141312] dark:hover:text-white'
-                }`}
-              >
-                {navItem.label}
-              </button>
-            ))}
-          </nav>
-
-          {/* Zone 3: 1 primary action */}
-          <div className="shrink-0">
-            {!authReady ? (
-              <span className="text-xs text-[#6E6963]">...</span>
-            ) : currentUser ? (
+        <div className="relative">
+          {moreOpen && (
+            <div className="absolute bottom-14 left-0 w-64 rounded-2xl shadow-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-2 text-sm">
+              {currentUser && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountOpen(true);
+                    setMoreOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                >
+                  <Settings className="w-5 h-5" strokeWidth={1.8} /> Settings &amp; studio
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setAccountOpen(true)}
-                className="px-4 py-2 text-xs font-medium bg-violet-700 hover:bg-violet-800 text-white rounded-md transition-colors whitespace-nowrap shrink-0"
+                onClick={() => setDarkMode((d) => !d)}
+                className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800"
               >
-                {currentUser.displayName.split(' ')[0]} · Studio
+                {darkMode ? <Sun className="w-5 h-5" strokeWidth={1.8} /> : <Moon className="w-5 h-5" strokeWidth={1.8} />}
+                Switch appearance
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSignIn}
-                className="px-4 py-2 text-xs font-medium bg-violet-700 hover:bg-violet-800 text-white rounded-md transition-colors whitespace-nowrap shrink-0"
-              >
-                Sign in
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Mobile navigation row */}
-        <div className="md:hidden flex items-center gap-4 overflow-x-auto px-4 py-2 border-t border-[#EFEAE2] dark:border-zinc-900 text-xs font-medium">
-          {navItems.map((navItem) => (
+              <div className="my-1 h-px bg-neutral-200 dark:bg-neutral-800" />
+              {currentUser ? (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="w-full text-left p-3 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                >
+                  Log out
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSignIn}
+                  className="w-full text-left p-3 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                >
+                  Log in
+                </button>
+              )}
+            </div>
+          )}
+          {authReady && !currentUser && (
             <button
-              key={navItem.id}
               type="button"
-              onClick={() => {
-                if (navItem.id === 'profile') {
-                  openUserProfile(currentUser?.username || 'ananyamehta');
-                } else {
-                  setSection(navItem.id);
-                }
-              }}
-              className={`whitespace-nowrap shrink-0 ${
-                section === navItem.id
-                  ? 'text-violet-700 dark:text-violet-400 font-semibold'
-                  : 'text-[#6E6963] dark:text-zinc-400'
-              }`}
+              onClick={handleSignIn}
+              className="w-full mb-2 flex items-center justify-center xl:justify-start gap-3 p-3 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-sm font-semibold"
+              title="Log in"
             >
-              {navItem.label}
+              <LogIn className="w-5 h-5" />
+              <span className="hidden xl:inline">Log in</span>
             </button>
-          ))}
+          )}
+          <button
+            type="button"
+            onClick={() => setMoreOpen((o) => !o)}
+            className={`w-full flex items-center gap-4 p-3 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-900 ${
+              moreOpen ? 'font-bold' : ''
+            }`}
+            title="More"
+          >
+            <Menu className="w-6 h-6" strokeWidth={moreOpen ? 2.6 : 1.8} />
+            <span className="hidden xl:inline text-[15px]">More</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile top bar */}
+      <header className="md:hidden sticky top-0 z-40 h-14 px-4 flex items-center justify-between bg-white/95 dark:bg-black/95 backdrop-blur border-b border-neutral-200 dark:border-neutral-800">
+        <button type="button" onClick={() => go('feed')} className="font-editorial text-2xl font-semibold tracking-tight">
+          FashionVerse
+        </button>
+        <div className="flex items-center gap-5">
+          <button type="button" onClick={() => setDarkMode((d) => !d)} aria-label="Switch appearance">
+            {darkMode ? <Sun className="w-6 h-6" strokeWidth={1.8} /> : <Moon className="w-6 h-6" strokeWidth={1.8} />}
+          </button>
+          <button type="button" onClick={() => openPortal('messages')} aria-label="Messages">
+            <MessageCircle className="w-6 h-6" strokeWidth={onMessages ? 2.6 : 1.8} />
+          </button>
+          {currentUser ? (
+            <button type="button" onClick={() => setAccountOpen(true)} aria-label="Settings">
+              <Settings className="w-6 h-6" strokeWidth={1.8} />
+            </button>
+          ) : (
+            authReady && (
+              <button type="button" onClick={handleSignIn} className="text-sm font-semibold text-violet-600">
+                Log in
+              </button>
+            )
+          )}
         </div>
       </header>
 
-      {authError && (
-        <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4">
-          <div className="p-3 text-xs border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 rounded-md">
-            {authError}
+      <div className="md:pl-[72px] xl:pl-[244px] pb-16 md:pb-0">
+        {authError && (
+          <div className="max-w-5xl mx-auto px-4 pt-4">
+            <div className="p-3 text-xs rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300">
+              {authError}
+            </div>
           </div>
-        </div>
-      )}
-
-      {/* Main Viewport */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
-        {section === 'feed' && (
-          <FeedView
-            currentUser={currentUser}
-            onRequireSignIn={handleSignIn}
-            onOpenDiscover={() => setSection('discover')}
-            onOpenAiStylist={() => setSection('ai-stylist')}
-            onSelectUsername={openUserProfile}
-          />
         )}
 
-        {section === 'discover' && (
-          <DiscoverView
-            currentUser={currentUser}
-            onRequireSignIn={handleSignIn}
-            onSelectUsername={openUserProfile}
-          />
-        )}
+        <main
+          className={`mx-auto w-full ${
+            section === 'feed' ? 'max-w-[1010px]' : 'max-w-[975px]'
+          } px-0 sm:px-4 lg:px-6 py-4 sm:py-8`}
+        >
+          {section === 'feed' && (
+            <FeedView
+              currentUser={currentUser}
+              onRequireSignIn={handleSignIn}
+              onOpenDiscover={() => go('discover')}
+              onOpenAiStylist={() => go('ai-stylist')}
+              onSelectUsername={openUserProfile}
+              composeRequest={composeRequest}
+            />
+          )}
 
-        {section === 'wardrobe' && (
-          <WardrobeView currentUser={currentUser} onRequireSignIn={handleSignIn} />
-        )}
+          {section !== 'feed' && (
+            <div className="px-4 sm:px-0">
+              {section === 'discover' && (
+                <DiscoverView currentUser={currentUser} onRequireSignIn={handleSignIn} onSelectUsername={openUserProfile} />
+              )}
 
-        {section === 'ai-stylist' && (
-          <AiStylistView currentUser={currentUser} onRequireSignIn={handleSignIn} />
-        )}
+              {section === 'wardrobe' && <WardrobeView currentUser={currentUser} onRequireSignIn={handleSignIn} />}
 
-        {section === 'marketplace' && (
-          <MarketplacePortalsView
-            currentUser={currentUser}
-            onRequireSignIn={handleSignIn}
-            onSelectUsername={openUserProfile}
-            initialPortal={marketplacePortal}
-            initialMessageRecipientId={messageRecipientId}
-            onClearInitialRecipient={() => setMessageRecipientId(null)}
-          />
-        )}
+              {section === 'ai-stylist' && <AiStylistView currentUser={currentUser} onRequireSignIn={handleSignIn} />}
 
-        {section === 'profile' && (
-          <UserProfileView
-            username={viewedUsername}
-            currentUser={currentUser}
-            onRequireSignIn={handleSignIn}
-            onSelectUsername={openUserProfile}
-            onBackToFeed={() => setSection('feed')}
-            onOpenAccountSettings={() => setAccountOpen(true)}
-            onMessageUser={handleMessageUser}
-            onProfileUpdated={loadAccount}
-          />
-        )}
-      </main>
+              {section === 'marketplace' && (
+                <MarketplacePortalsView
+                  key={portalKey}
+                  currentUser={currentUser}
+                  onRequireSignIn={handleSignIn}
+                  onSelectUsername={openUserProfile}
+                  initialPortal={marketplacePortal}
+                  initialMessageRecipientId={messageRecipientId}
+                  onClearInitialRecipient={() => setMessageRecipientId(null)}
+                />
+              )}
 
-      {/* Quiet Editorial Footer */}
-      <footer className="border-t border-[#E7E2DA] dark:border-zinc-800 py-8 mt-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#6E6963] dark:text-zinc-400">
-          <p className="font-editorial text-base text-[#141312] dark:text-[#F5F3EF]">
-            FashionVerse — Editorial Social Network &amp; Creator Commerce
-          </p>
-          <div className="flex items-center gap-6">
-            <button type="button" onClick={() => setSection('discover')} className="hover:underline">
-              Product Catalog
-            </button>
-            <button type="button" onClick={() => setSection('marketplace')} className="hover:underline">
-              Creator Marketplace
-            </button>
-            <button
-              type="button"
-              onClick={() => openUserProfile(currentUser?.username || 'ananyamehta')}
-              className="hover:underline"
-            >
-              Style Profiles
-            </button>
-            <button
-              type="button"
-              onClick={() => setDarkMode((d) => !d)}
-              className="hover:underline"
-            >
-              {darkMode ? 'Light Theme' : 'Midnight Theme'}
-            </button>
-          </div>
-        </div>
-      </footer>
+              {section === 'profile' && (
+                <UserProfileView
+                  username={viewedUsername}
+                  currentUser={currentUser}
+                  onRequireSignIn={handleSignIn}
+                  onSelectUsername={openUserProfile}
+                  onBackToFeed={() => go('feed')}
+                  onOpenAccountSettings={() => setAccountOpen(true)}
+                  onMessageUser={handleMessageUser}
+                  onProfileUpdated={loadAccount}
+                />
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Mobile bottom tab bar */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 flex items-center justify-around border-t border-neutral-200 dark:border-neutral-800 bg-white dark:bg-black">
+        {[
+          { key: 'home', icon: Home, active: section === 'feed', onClick: () => go('feed'), label: 'Home' },
+          { key: 'explore', icon: Compass, active: section === 'discover', onClick: () => go('discover'), label: 'Explore' },
+          { key: 'create', icon: PlusSquare, active: false, onClick: handleCreate, label: 'Create' },
+          { key: 'stylist', icon: Sparkles, active: section === 'ai-stylist', onClick: () => go('ai-stylist'), label: 'AI Stylist' },
+        ].map(({ key, icon: Icon, active, onClick, label }) => (
+          <button key={key} type="button" onClick={onClick} className="p-2" aria-label={label}>
+            <Icon className="w-6 h-6" strokeWidth={active ? 2.6 : 1.8} />
+          </button>
+        ))}
+        <button type="button" onClick={ownProfile} className="p-2" aria-label="Profile">
+          {avatar('w-6 h-6', onOwnProfile && Boolean(currentUser))}
+        </button>
+      </nav>
 
       {currentUser && (
         <>
