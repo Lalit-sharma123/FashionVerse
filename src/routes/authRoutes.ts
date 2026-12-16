@@ -9,6 +9,7 @@ import {
   communityMembers,
   creatorProfiles,
   follows,
+  mutedUsers,
   notificationPreferences,
   postBookmarks,
   posts,
@@ -16,6 +17,7 @@ import {
   stylists,
   subscriptionPlans,
   subscriptions,
+  supportTickets,
   userSessions,
   users,
   verificationRequests,
@@ -786,3 +788,162 @@ authRouter.delete('/me', requireAuth, async (req: AuthRequest, res) => {
     res.status(500).json({ error: 'Failed to delete account.' });
   }
 });
+
+// Mute / Unmute users from feed
+authRouter.get('/me/muted', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const rows = await db
+      .select({
+        id: users.id,
+        username: users.username,
+        displayName: users.displayName,
+        avatarUrl: users.avatarUrl,
+      })
+      .from(mutedUsers)
+      .innerJoin(users, eq(mutedUsers.mutedId, users.id))
+      .where(eq(mutedUsers.muterId, req.dbUser!.id));
+    res.json({ mutedUsers: rows });
+  } catch (err) {
+    console.error('Muted users fetch error:', err);
+    res.status(500).json({ error: 'Failed to load muted accounts.' });
+  }
+});
+
+authRouter.post('/users/:id/mute', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const targetId = Number(req.params.id);
+    const user = req.dbUser!;
+    if (targetId === user.id) {
+      res.status(400).json({ error: 'Cannot mute your own account.' });
+      return;
+    }
+
+    const existing = await db
+      .select()
+      .from(mutedUsers)
+      .where(and(eq(mutedUsers.muterId, user.id), eq(mutedUsers.mutedId, targetId)))
+      .limit(1);
+
+    if (existing.length > 0) {
+      await db
+        .delete(mutedUsers)
+        .where(and(eq(mutedUsers.muterId, user.id), eq(mutedUsers.mutedId, targetId)));
+      res.json({ muted: false });
+      return;
+    }
+
+    await db.insert(mutedUsers).values({ muterId: user.id, mutedId: targetId });
+    res.json({ muted: true });
+  } catch (err) {
+    console.error('Mute toggle error:', err);
+    res.status(500).json({ error: 'Failed to update mute status.' });
+  }
+});
+
+// User Support Tickets
+authRouter.get('/support-tickets', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const rows = await db
+      .select()
+      .from(supportTickets)
+      .where(eq(supportTickets.userId, req.dbUser!.id))
+      .orderBy(desc(supportTickets.createdAt));
+    res.json({ tickets: rows });
+  } catch (err) {
+    console.error('Support tickets fetch error:', err);
+    res.status(500).json({ error: 'Failed to load support tickets.' });
+  }
+});
+
+authRouter.post('/support-tickets', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { subject, category, priority, message } = req.body ?? {};
+    if (!subject || !message) {
+      res.status(400).json({ error: 'Subject and detailed message are required.' });
+      return;
+    }
+    const [created] = await db
+      .insert(supportTickets)
+      .values({
+        userId: req.dbUser!.id,
+        subject: String(subject).slice(0, 140),
+        category: String(category || 'general').slice(0, 40),
+        priority: ['low', 'normal', 'high'].includes(String(priority)) ? String(priority) : 'normal',
+        message: String(message).slice(0, 1200),
+        status: 'open',
+      })
+      .returning();
+    res.status(201).json({ ticket: created });
+  } catch (err) {
+    console.error('Create support ticket error:', err);
+    res.status(500).json({ error: 'Failed to submit support ticket.' });
+  }
+});
+
+// Creator Self Media Kit & Profile Management
+authRouter.get('/creators/me', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const [profile] = await db
+      .select()
+      .from(creatorProfiles)
+      .where(eq(creatorProfiles.userId, req.dbUser!.id))
+      .limit(1);
+    res.json({ creatorProfile: profile ?? null });
+  } catch (err) {
+    console.error('Creator self profile fetch error:', err);
+    res.status(500).json({ error: 'Failed to load creator profile.' });
+  }
+});
+
+authRouter.put('/creators/me', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const {
+      niche,
+      audienceSize,
+      engagementRatePct,
+      ratePerPostInr,
+      availabilityStatus,
+      mediaKitSummary,
+    } = req.body ?? {};
+
+    const cleanNiche = String(niche || (user.fashionInterests || []).join(', ') || 'Editorial & Streetwear').slice(0, 140);
+    const cleanAudience = Math.max(0, Number(audienceSize || 1000));
+    const cleanEngagement = Math.max(1, Math.min(50, Number(engagementRatePct || 5)));
+    const cleanRate = Math.max(500, Number(ratePerPostInr || 12000));
+    const cleanAvail = ['available', 'limited', 'booked'].includes(String(availabilityStatus))
+      ? String(availabilityStatus)
+      : 'available';
+    const cleanSummary = String(mediaKitSummary || '').slice(0, 800);
+
+    const [saved] = await db
+      .insert(creatorProfiles)
+      .values({
+        userId: user.id,
+        niche: cleanNiche,
+        audienceSize: cleanAudience,
+        engagementRatePct: cleanEngagement,
+        ratePerPostInr: cleanRate,
+        availabilityStatus: cleanAvail,
+        mediaKitSummary: cleanSummary,
+      })
+      .onConflictDoUpdate({
+        target: creatorProfiles.userId,
+        set: {
+          niche: cleanNiche,
+          audienceSize: cleanAudience,
+          engagementRatePct: cleanEngagement,
+          ratePerPostInr: cleanRate,
+          availabilityStatus: cleanAvail,
+          mediaKitSummary: cleanSummary,
+        },
+      })
+      .returning();
+
+    res.json({ creatorProfile: saved });
+  } catch (err) {
+    console.error('Creator self profile update error:', err);
+    res.status(500).json({ error: 'Failed to update creator media kit.' });
+  }
+});
+

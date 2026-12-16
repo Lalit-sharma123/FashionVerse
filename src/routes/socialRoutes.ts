@@ -6,7 +6,9 @@ import {
   brands,
   communities,
   follows,
+  mutedUsers,
   notifications,
+  platformSettings,
   postBookmarks,
   postComments,
   postLikes,
@@ -76,26 +78,32 @@ socialRouter.get('/feed', optionalAuth, async (req: AuthRequest, res) => {
       .orderBy(desc(posts.createdAt))
       .limit(100);
 
-    // Exclude blocked users and un-triggered scheduled or private posts
+    // Exclude blocked/muted users and un-triggered scheduled or private posts
     let blockedSet = new Set<number>();
+    let mutedSet = new Set<number>();
     let followingIds = new Set<number>();
     if (req.dbUser) {
-      const [blocks, fRows] = await Promise.all([
+      const [blocks, mutes, fRows] = await Promise.all([
         db
           .select({ blockedId: blockedUsers.blockedId })
           .from(blockedUsers)
           .where(eq(blockedUsers.blockerId, req.dbUser.id)),
+        db
+          .select({ mutedId: mutedUsers.mutedId })
+          .from(mutedUsers)
+          .where(eq(mutedUsers.muterId, req.dbUser.id)),
         db
           .select({ followingId: follows.followingId })
           .from(follows)
           .where(eq(follows.followerId, req.dbUser.id)),
       ]);
       blockedSet = new Set(blocks.map((b) => b.blockedId));
+      mutedSet = new Set(mutes.map((m) => m.mutedId));
       followingIds = new Set(fRows.map((f) => f.followingId));
     }
 
     let filtered = allPosts.filter((p) => {
-      if (blockedSet.has(p.authorId)) return false;
+      if (blockedSet.has(p.authorId) || mutedSet.has(p.authorId)) return false;
       if (!wantDrafts) {
         if (p.status === 'scheduled' && (!p.scheduledAt || new Date(p.scheduledAt) > now)) {
           return false;
@@ -229,7 +237,14 @@ socialRouter.get('/feed', optionalAuth, async (req: AuthRequest, res) => {
         isFollowing: followingIds.has(u.id),
       }));
 
-    const catalog = await db.select().from(products);
+    const [catalog, [announcementSetting]] = await Promise.all([
+      db.select().from(products),
+      db
+        .select()
+        .from(platformSettings)
+        .where(eq(platformSettings.key, 'platform_announcement'))
+        .limit(1),
+    ]);
     const productMap = new Map(catalog.map((p) => [p.id, p]));
 
     res.json({
@@ -248,6 +263,7 @@ socialRouter.get('/feed', optionalAuth, async (req: AuthRequest, res) => {
       totalCount,
       trendingHashtags,
       recommendedCreators,
+      announcement: announcementSetting?.value ?? '',
     });
   } catch (err) {
     console.error('Feed fetch error:', err);

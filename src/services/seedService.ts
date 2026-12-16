@@ -1,9 +1,12 @@
 import { count, eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
+  adCampaigns,
   brands,
   campaigns,
   communities,
+  communityEvents,
+  coupons,
   creatorProfiles,
   fashionBattles,
   fashionChallenges,
@@ -183,6 +186,92 @@ async function ensureSocialGraphAndExtrasSeeded(): Promise<void> {
         authorId: kavya.id,
         parentId: parent.id,
         content: 'Thank you Ananya! Tailoring the trouser hem high keeps the silk drape airy.',
+      });
+    }
+  }
+
+  // Ensure announcement setting exists
+  await db
+    .insert(platformSettings)
+    .values({
+      key: 'platform_announcement',
+      value:
+        'Autumn-Winter Editorial Week is live — use promo code FASHION20 for 20% off Style Insider & Creator Pro.',
+      description: 'Global editorial announcement banner displayed at the top of the Fashion Feed',
+    })
+    .onConflictDoNothing();
+
+  // Ensure promotional coupons exist
+  const [{ value: couponsCount }] = await db.select({ value: count() }).from(coupons);
+  if (Number(couponsCount) === 0) {
+    await db
+      .insert(coupons)
+      .values([
+        {
+          code: 'FASHION20',
+          description: '20% off any Style Insider, Creator Pro, or Brand plan',
+          discountType: 'percent',
+          discountValue: 20,
+          maxUses: 500,
+          isActive: true,
+        },
+        {
+          code: 'ATELIER500',
+          description: 'Flat ₹500 editorial welcome credit on paid subscriptions',
+          discountType: 'flat',
+          discountValue: 500,
+          maxUses: 250,
+          isActive: true,
+        },
+      ])
+      .onConflictDoNothing();
+  }
+
+  // Ensure community events exist
+  const [{ value: eventsCount }] = await db.select({ value: count() }).from(communityEvents);
+  if (Number(eventsCount) === 0 && ananya && kavya) {
+    const comms = await db.select().from(communities).limit(3);
+    if (comms.length > 0) {
+      await db.insert(communityEvents).values([
+        {
+          communityId: comms[0].id,
+          creatorId: ananya.id,
+          title: 'Bandra Courtyard Denim & Tailoring Walk',
+          description: 'Casual streetstyle meetup + garment proportion clinic for homegrown denim fans.',
+          eventDate: '2026-12-27 17:00 IST',
+          location: 'Bandra West, Mumbai',
+          rsvpCount: 38,
+        },
+        {
+          communityId: comms[comms.length - 1].id,
+          creatorId: kavya.id,
+          title: 'Heritage Banarasi Archive Live Salon',
+          description: 'Virtual styling workshop covering heirloom textile care and contemporary draping.',
+          eventDate: '2027-01-04 19:30 IST',
+          location: 'Live Online Showcase',
+          rsvpCount: 64,
+        },
+      ]);
+    }
+  }
+
+  // Ensure sample promoted ad campaign exists
+  const [{ value: adsCount }] = await db.select({ value: count() }).from(adCampaigns);
+  if (Number(adsCount) === 0 && koraOwner) {
+    const [koraBrand] = await db.select().from(brands).where(eq(brands.ownerUserId, koraOwner.id)).limit(1);
+    const [sponsoredPost] = await db.select().from(posts).where(eq(posts.isSponsored, true)).limit(1);
+    if (koraBrand && sponsoredPost) {
+      await db.insert(adCampaigns).values({
+        advertiserUserId: koraOwner.id,
+        brandId: koraBrand.id,
+        title: 'Kora Atelier AW26 Promoted Editorial Boost',
+        targetType: 'post',
+        targetId: sponsoredPost.id,
+        budgetInr: 15000,
+        dailyBudgetInr: 1500,
+        impressionsCount: 4120,
+        clicksCount: 284,
+        status: 'active',
       });
     }
   }

@@ -1,10 +1,12 @@
 import { Router } from 'express';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { randomBytes } from 'crypto';
 import { db } from '../db/index.ts';
 import {
+  adCampaigns,
   affiliateEvents,
   affiliateLinks,
+  agencyClients,
   brandFollows,
   brands,
   campaignApplications,
@@ -36,6 +38,14 @@ async function getSettingNumber(key: string, fallback: number): Promise<number> 
     .limit(1);
   const parsed = row ? Number(row.value) : fallback;
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+async function getManagedBrandIds(userId: number): Promise<number[]> {
+  const [owned, agencyRows] = await Promise.all([
+    db.select({ id: brands.id }).from(brands).where(eq(brands.ownerUserId, userId)),
+    db.select({ brandId: agencyClients.brandId }).from(agencyClients).where(eq(agencyClients.agencyUserId, userId)),
+  ]);
+  return Array.from(new Set([...owned.map((b) => b.id), ...agencyRows.map((a) => a.brandId)]));
 }
 
 // --- CREATORS DIRECTORY ---
@@ -253,21 +263,21 @@ marketplaceRouter.post('/campaigns', requireAuth, async (req: AuthRequest, res) 
       endDate,
     } = req.body ?? {};
 
-    // Ensure caller owns the brand or is admin
+    // Ensure caller owns or manages the brand (as owner, agency manager, or admin)
     let targetBrandId = Number(brandId);
-    const ownedBrands = await db.select().from(brands).where(eq(brands.ownerUserId, user.id));
+    const managedIds = await getManagedBrandIds(user.id);
 
-    if (!targetBrandId && ownedBrands.length > 0) {
-      targetBrandId = ownedBrands[0].id;
+    if (!targetBrandId && managedIds.length > 0) {
+      targetBrandId = managedIds[0];
     }
 
     if (!targetBrandId) {
-      res.status(403).json({ error: 'Register a brand profile before launching a campaign.' });
+      res.status(403).json({ error: 'Register a brand profile or link an agency client before launching a campaign.' });
       return;
     }
 
     const [brand] = await db.select().from(brands).where(eq(brands.id, targetBrandId)).limit(1);
-    if (!brand || (brand.ownerUserId !== user.id && user.role !== 'admin')) {
+    if (!brand || (!managedIds.includes(brand.id) && user.role !== 'admin')) {
       res.status(403).json({ error: 'You are not authorized to create campaigns for this brand.' });
       return;
     }
@@ -352,8 +362,7 @@ marketplaceRouter.post('/campaigns/:id/apply', requireAuth, async (req: AuthRequ
 marketplaceRouter.get('/collaborations', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.dbUser!;
-    const ownedBrands = await db.select().from(brands).where(eq(brands.ownerUserId, user.id));
-    const ownedBrandIds = new Set(ownedBrands.map((b) => b.id));
+    const managedBrandIds = new Set(await getManagedBrandIds(user.id));
 
     const allCollabs = await db
       .select({
@@ -369,6 +378,7 @@ marketplaceRouter.get('/collaborations', requireAuth, async (req: AuthRequest, r
         platformFeePct: collaborations.platformFeePct,
         deliverableUrl: collaborations.deliverableUrl,
         deliverableNotes: collaborations.deliverableNotes,
+        contractTerms: collaborations.contractTerms,
         status: collaborations.status,
         createdAt: collaborations.createdAt,
       })
@@ -381,7 +391,7 @@ marketplaceRouter.get('/collaborations', requireAuth, async (req: AuthRequest, r
     const visibleCollabs =
       user.role === 'admin'
         ? allCollabs
-        : allCollabs.filter((c) => c.creatorId === user.id || ownedBrandIds.has(c.brandId));
+        : allCollabs.filter((c) => c.creatorId === user.id || managedBrandIds.has(c.brandId));
 
     const allApps = await db
       .select({
@@ -394,6 +404,8 @@ marketplaceRouter.get('/collaborations', requireAuth, async (req: AuthRequest, r
         creatorUsername: users.username,
         pitch: campaignApplications.pitch,
         proposedRateInr: campaignApplications.proposedRateInr,
+        counterOfferInr: campaignApplications.counterOfferInr,
+        negotiationNotes: campaignApplications.negotiationNotes,
         status: campaignApplications.status,
       })
       .from(campaignApplications)
@@ -404,12 +416,65 @@ marketplaceRouter.get('/collaborations', requireAuth, async (req: AuthRequest, r
     const visibleApps =
       user.role === 'admin'
         ? allApps
-        : allApps.filter((a) => a.creatorId === user.id || ownedBrandIds.has(a.brandId));
+        : allApps.filter((a) => a.creatorId === user.id || managedBrandIds.has(a.brandId));
 
     res.json({ collaborations: visibleCollabs, applications: visibleApps });
   } catch (err) {
     console.error('Collaborations fetch error:', err);
     res.status(500).json({ error: 'Failed to load collaborations.' });
+  }
+});
+
+marketplaceRouter.post('/applications/:id/counter', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const appId = Number(req.params.id);
+    const user = req.dbUser!;
+    const counterOfferInr = Number(req.body?.counterOfferInr);
+    const negotiationNotes = String(req.body?.negotiationNotes || '').trim();
+
+    if (!Number.isFinite(counterOfferInr) || counterOfferInr <= 0) {
+      res.status(400).json({ error: 'Enter a valid positive counter-offer amount in INR.' });
+      return;
+    }
+
+    const [application] = await db
+      .select()
+      .from(campaignApplications)
+      .where(eq(campaignApplications.id, appId))
+      .limit(1);
+    if (!application) {
+      res.status(404).json({ error: 'Application not found.' });
+      return;
+    }
+
+    const [campaign] = await db.select().from(campaigns).where(eq(campaigns.id, application.campaignId)).limit(1);
+    const managedIds = await getManagedBrandIds(user.id);
+    if (!campaign || (!managedIds.includes(campaign.brandId) && user.role !== 'admin')) {
+      res.status(403).json({ error: 'Only the brand owner or managing agency can send a counter-offer.' });
+      return;
+    }
+
+    const [updated] = await db
+      .update(campaignApplications)
+      .set({
+        counterOfferInr,
+        negotiationNotes: negotiationNotes.slice(0, 400),
+        status: 'countered',
+      })
+      .where(eq(campaignApplications.id, appId))
+      .returning();
+
+    await db.insert(notifications).values({
+      userId: application.creatorId,
+      type: 'campaign',
+      title: 'Campaign Counter-Offer Received',
+      body: `Counter-offer of ₹${counterOfferInr.toLocaleString('en-IN')} proposed on "${campaign.title}".`,
+    });
+
+    res.json({ application: updated });
+  } catch (err) {
+    console.error('Counter offer error:', err);
+    res.status(500).json({ error: 'Failed to send counter-offer.' });
   }
 });
 
@@ -436,12 +501,14 @@ marketplaceRouter.post('/applications/:id/accept', requireAuth, async (req: Auth
       .limit(1);
 
     const [brand] = await db.select().from(brands).where(eq(brands.id, campaign.brandId)).limit(1);
-    if (!brand || (brand.ownerUserId !== user.id && user.role !== 'admin')) {
-      res.status(403).json({ error: 'Only the campaign brand owner can accept applications.' });
+    const managedIds = await getManagedBrandIds(user.id);
+    if (!brand || (!managedIds.includes(brand.id) && user.role !== 'admin')) {
+      res.status(403).json({ error: 'Only the campaign brand owner or agency manager can accept applications.' });
       return;
     }
 
-    if (campaign.spentInr + application.proposedRateInr > campaign.budgetInr) {
+    const agreedRate = application.counterOfferInr ?? application.proposedRateInr;
+    if (campaign.spentInr + agreedRate > campaign.budgetInr) {
       res.status(400).json({ error: 'Insufficient remaining campaign budget.' });
       return;
     }
@@ -458,15 +525,16 @@ marketplaceRouter.post('/applications/:id/accept', requireAuth, async (req: Auth
         campaignId: campaign.id,
         brandId: brand.id,
         creatorId: application.creatorId,
-        agreedAmountInr: application.proposedRateInr,
+        agreedAmountInr: agreedRate,
         platformFeePct: campaign.platformFeePct,
+        contractTerms: `Standard Usage Rights (${campaign.deliverables}). #Sponsored disclosure required.`,
         status: 'active',
       })
       .returning();
 
     await db
       .update(campaigns)
-      .set({ spentInr: sql`${campaigns.spentInr} + ${application.proposedRateInr}` })
+      .set({ spentInr: sql`${campaigns.spentInr} + ${agreedRate}` })
       .where(eq(campaigns.id, campaign.id));
 
     const brandBilling = await getOrCreateLedgerAccount(brand.ownerUserId, 'brand_billing');
@@ -474,7 +542,7 @@ marketplaceRouter.post('/applications/:id/accept', requireAuth, async (req: Auth
     await recordBalancedLedgerTransfer({
       debitAccountId: brandBilling.id,
       creditAccountId: escrowAcc.id,
-      amountInr: application.proposedRateInr,
+      amountInr: agreedRate,
       referenceType: 'campaign',
       referenceId: String(collab.id),
       description: `Campaign Escrow Funded: ${campaign.title}`,
@@ -485,13 +553,50 @@ marketplaceRouter.post('/applications/:id/accept', requireAuth, async (req: Auth
       userId: application.creatorId,
       type: 'campaign',
       title: 'Campaign Application Accepted',
-      body: `${brand.name} selected you for "${campaign.title}" (₹${application.proposedRateInr.toLocaleString('en-IN')}).`,
+      body: `${brand.name} selected you for "${campaign.title}" (₹${agreedRate.toLocaleString('en-IN')}).`,
     });
 
     res.json({ collaboration: collab });
   } catch (err) {
     console.error('Accept application error:', err);
     res.status(500).json({ error: 'Failed to accept creator application.' });
+  }
+});
+
+marketplaceRouter.put('/collaborations/:id/contract', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const collabId = Number(req.params.id);
+    const user = req.dbUser!;
+    const contractTerms = String(req.body?.contractTerms || '').trim();
+    if (!contractTerms) {
+      res.status(400).json({ error: 'Contract terms cannot be empty.' });
+      return;
+    }
+
+    const [collab] = await db.select().from(collaborations).where(eq(collaborations.id, collabId)).limit(1);
+    if (!collab) {
+      res.status(404).json({ error: 'Collaboration not found.' });
+      return;
+    }
+
+    const managedIds = await getManagedBrandIds(user.id);
+    const isAllowed =
+      collab.creatorId === user.id || managedIds.includes(collab.brandId) || user.role === 'admin';
+    if (!isAllowed) {
+      res.status(403).json({ error: 'Unauthorized to update contract terms.' });
+      return;
+    }
+
+    const [updated] = await db
+      .update(collaborations)
+      .set({ contractTerms: contractTerms.slice(0, 800), updatedAt: new Date() })
+      .where(eq(collaborations.id, collabId))
+      .returning();
+
+    res.json({ collaboration: updated });
+  } catch (err) {
+    console.error('Update contract terms error:', err);
+    res.status(500).json({ error: 'Failed to update contract terms.' });
   }
 });
 
@@ -1358,16 +1463,20 @@ marketplaceRouter.get('/analytics/creator', requireAuth, async (req: AuthRequest
 marketplaceRouter.get('/analytics/brand', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.dbUser!;
-    const ownedBrands = await db.select().from(brands).where(eq(brands.ownerUserId, user.id));
-    if (ownedBrands.length === 0) {
-      res.json({ hasBrand: false, metrics: null });
+    const managedIds = await getManagedBrandIds(user.id);
+    if (managedIds.length === 0) {
+      res.json({ hasBrand: false, metrics: null, campaigns: [] });
       return;
     }
-    const brand = ownedBrands[0];
-    const [brandProds, brandCampaigns, brandCollabs] = await Promise.all([
+    const requestedBrandId = Number(req.query.brandId || 0);
+    const activeBrandId = requestedBrandId && managedIds.includes(requestedBrandId) ? requestedBrandId : managedIds[0];
+
+    const [brand] = await db.select().from(brands).where(eq(brands.id, activeBrandId)).limit(1);
+    const [brandProds, brandCampaigns, brandCollabs, managedBrands] = await Promise.all([
       db.select().from(products).where(eq(products.brandId, brand.id)),
       db.select().from(campaigns).where(eq(campaigns.brandId, brand.id)),
       db.select().from(collaborations).where(eq(collaborations.brandId, brand.id)),
+      db.select().from(brands).where(inArray(brands.id, managedIds)),
     ]);
 
     const totalClicks = brandProds.reduce((s, p) => s + p.clicksCount, 0);
@@ -1377,6 +1486,8 @@ marketplaceRouter.get('/analytics/brand', requireAuth, async (req: AuthRequest, 
     res.json({
       hasBrand: true,
       brand,
+      managedBrands,
+      campaigns: brandCampaigns,
       metrics: {
         followersCount: brand.followersCount,
         productsCount: brandProds.length,
@@ -1393,3 +1504,255 @@ marketplaceRouter.get('/analytics/brand', requireAuth, async (req: AuthRequest, 
     res.status(500).json({ error: 'Failed to load brand analytics.' });
   }
 });
+
+marketplaceRouter.get('/analytics/brand/export', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const managedIds = await getManagedBrandIds(user.id);
+    const brandCampaigns =
+      user.role === 'admin'
+        ? await db.select().from(campaigns)
+        : managedIds.length > 0
+          ? await db.select().from(campaigns).where(inArray(campaigns.brandId, managedIds))
+          : [];
+
+    if (String(req.query.format) === 'json') {
+      res.json({ exportedAt: new Date().toISOString(), campaigns: brandCampaigns });
+      return;
+    }
+
+    const header = 'Campaign ID,Title,Category,Status,Budget INR,Spent INR,Utilization %,Start Date,End Date';
+    const rows = brandCampaigns.map((c) => {
+      const util = c.budgetInr > 0 ? Math.round((c.spentInr / c.budgetInr) * 100) : 0;
+      const safeTitle = `"${c.title.replace(/"/g, '""')}"`;
+      return `${c.id},${safeTitle},${c.category},${c.status},${c.budgetInr},${c.spentInr},${util}%,${c.startDate},${c.endDate}`;
+    });
+    const csv = [header, ...rows].join('\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="fashionverse-campaign-analytics.csv"');
+    res.send(csv);
+  } catch (err) {
+    console.error('Export brand analytics error:', err);
+    res.status(500).json({ error: 'Failed to export analytics report.' });
+  }
+});
+
+// --- MARKETING AGENCY MULTI-CLIENT MANAGEMENT ---
+
+marketplaceRouter.get('/agency/clients', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const rows = await db
+      .select({
+        id: agencyClients.id,
+        agencyUserId: agencyClients.agencyUserId,
+        brandId: agencyClients.brandId,
+        brandName: brands.name,
+        brandCategory: brands.category,
+        brandVerified: brands.isVerified,
+        retainerInr: agencyClients.retainerInr,
+        status: agencyClients.status,
+        notes: agencyClients.notes,
+        createdAt: agencyClients.createdAt,
+      })
+      .from(agencyClients)
+      .innerJoin(brands, eq(agencyClients.brandId, brands.id))
+      .where(eq(agencyClients.agencyUserId, user.id))
+      .orderBy(desc(agencyClients.createdAt));
+
+    res.json({ clients: rows });
+  } catch (err) {
+    console.error('Agency clients fetch error:', err);
+    res.status(500).json({ error: 'Failed to load agency clients.' });
+  }
+});
+
+marketplaceRouter.post('/agency/clients', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const { brandId, newBrandName, newBrandCategory, newBrandDescription, retainerInr, notes } = req.body ?? {};
+
+    let targetBrandId = Number(brandId || 0);
+    if (!targetBrandId && newBrandName) {
+      const slug = `${String(newBrandName).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-ag-${user.id}-${Date.now().toString().slice(-3)}`;
+      const [createdBrand] = await db
+        .insert(brands)
+        .values({
+          ownerUserId: user.id,
+          name: String(newBrandName).slice(0, 80),
+          slug,
+          description: String(newBrandDescription || 'Managed client fashion house.').slice(0, 300),
+          category: String(newBrandCategory || 'Luxury'),
+        })
+        .returning();
+      targetBrandId = createdBrand.id;
+    }
+
+    if (!targetBrandId) {
+      res.status(400).json({ error: 'Select an existing brand or provide a new client brand name.' });
+      return;
+    }
+
+    const [createdClient] = await db
+      .insert(agencyClients)
+      .values({
+        agencyUserId: user.id,
+        brandId: targetBrandId,
+        retainerInr: Math.max(5000, Number(retainerInr || 35000)),
+        status: 'active',
+        notes: String(notes || 'Full-service creator campaign & lookbook management').slice(0, 300),
+      })
+      .onConflictDoUpdate({
+        target: [agencyClients.agencyUserId, agencyClients.brandId],
+        set: {
+          retainerInr: Math.max(5000, Number(retainerInr || 35000)),
+          notes: String(notes || 'Full-service creator campaign & lookbook management').slice(0, 300),
+          status: 'active',
+        },
+      })
+      .returning();
+
+    if (user.role === 'user') {
+      await db.update(users).set({ role: 'agency' }).where(eq(users.id, user.id));
+    }
+
+    res.status(201).json({ client: createdClient });
+  } catch (err) {
+    console.error('Add agency client error:', err);
+    res.status(500).json({ error: 'Failed to add agency client.' });
+  }
+});
+
+// --- SPONSORED ADS / PROMOTED CONTENT ---
+
+marketplaceRouter.get('/ads', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const rows = await db
+      .select({
+        id: adCampaigns.id,
+        advertiserUserId: adCampaigns.advertiserUserId,
+        brandId: adCampaigns.brandId,
+        brandName: brands.name,
+        title: adCampaigns.title,
+        targetType: adCampaigns.targetType,
+        targetId: adCampaigns.targetId,
+        budgetInr: adCampaigns.budgetInr,
+        dailyBudgetInr: adCampaigns.dailyBudgetInr,
+        impressionsCount: adCampaigns.impressionsCount,
+        clicksCount: adCampaigns.clicksCount,
+        status: adCampaigns.status,
+        createdAt: adCampaigns.createdAt,
+      })
+      .from(adCampaigns)
+      .leftJoin(brands, eq(adCampaigns.brandId, brands.id))
+      .orderBy(desc(adCampaigns.createdAt));
+
+    const visible =
+      user.role === 'admin'
+        ? rows
+        : rows.filter((a) => a.advertiserUserId === user.id);
+
+    res.json({ ads: visible });
+  } catch (err) {
+    console.error('Ads fetch error:', err);
+    res.status(500).json({ error: 'Failed to load ad campaigns.' });
+  }
+});
+
+marketplaceRouter.post('/ads', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const { title, targetType, targetId, budgetInr, dailyBudgetInr, brandId } = req.body ?? {};
+    const budget = Number(budgetInr || 0);
+    if (!title || !targetId || !Number.isFinite(budget) || budget < 500) {
+      res.status(400).json({ error: 'Provide ad title, valid target post/product, and minimum ₹500 budget.' });
+      return;
+    }
+
+    const cleanType = targetType === 'product' ? 'product' : 'post';
+    const cleanTargetId = Number(targetId);
+
+    const billingAcc = await getOrCreateLedgerAccount(user.id, 'brand_billing');
+    const platformRev = await getOrCreateLedgerAccount(null, 'platform_revenue');
+
+    const [created] = await db
+      .insert(adCampaigns)
+      .values({
+        advertiserUserId: user.id,
+        brandId: brandId ? Number(brandId) : null,
+        title: String(title).slice(0, 120),
+        targetType: cleanType,
+        targetId: cleanTargetId,
+        budgetInr: budget,
+        dailyBudgetInr: Math.max(200, Number(dailyBudgetInr || Math.round(budget / 5))),
+        impressionsCount: 120,
+        clicksCount: 8,
+        status: 'active',
+      })
+      .returning();
+
+    await recordBalancedLedgerTransfer({
+      debitAccountId: billingAcc.id,
+      creditAccountId: platformRev.id,
+      amountInr: budget,
+      referenceType: 'sponsored_ad',
+      referenceId: String(created.id),
+      description: `Sponsored Boost Campaign: ${created.title}`,
+      idempotencyKey: `ad_fund_${created.id}`,
+    });
+
+    if (cleanType === 'post') {
+      await db
+        .update(posts)
+        .set({ isSponsored: true, sponsorBrandName: user.displayName })
+        .where(eq(posts.id, cleanTargetId));
+    }
+
+    res.status(201).json({ ad: created });
+  } catch (err) {
+    console.error('Create ad error:', err);
+    res.status(500).json({ error: 'Failed to launch sponsored ad campaign.' });
+  }
+});
+
+marketplaceRouter.patch('/ads/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const adId = Number(req.params.id);
+    const user = req.dbUser!;
+    const [existing] = await db.select().from(adCampaigns).where(eq(adCampaigns.id, adId)).limit(1);
+    if (!existing || (existing.advertiserUserId !== user.id && user.role !== 'admin')) {
+      res.status(403).json({ error: 'Unauthorized to update this ad campaign.' });
+      return;
+    }
+    const nextStatus = req.body?.status === 'paused' ? 'paused' : 'active';
+    const [updated] = await db
+      .update(adCampaigns)
+      .set({ status: nextStatus })
+      .where(eq(adCampaigns.id, adId))
+      .returning();
+    res.json({ ad: updated });
+  } catch (err) {
+    console.error('Update ad status error:', err);
+    res.status(500).json({ error: 'Failed to update ad status.' });
+  }
+});
+
+marketplaceRouter.post('/ads/:id/click', async (req, res) => {
+  try {
+    const adId = Number(req.params.id);
+    const [updated] = await db
+      .update(adCampaigns)
+      .set({
+        clicksCount: sql`${adCampaigns.clicksCount} + 1`,
+        impressionsCount: sql`${adCampaigns.impressionsCount} + 5`,
+      })
+      .where(eq(adCampaigns.id, adId))
+      .returning();
+    res.json({ ad: updated });
+  } catch (err) {
+    console.error('Ad click track error:', err);
+    res.status(500).json({ error: 'Failed to record ad engagement.' });
+  }
+});
+

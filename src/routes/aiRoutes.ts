@@ -294,7 +294,7 @@ aiRouter.post('/wardrobe/classify', requireAuth, async (req: AuthRequest, res) =
       classification as unknown as Record<string, unknown>,
     );
 
-    res.json({ classification, remainingCredits });
+    res.json({ result: classification, classification, remainingCredits });
   } catch (err) {
     console.error('AI Wardrobe classify error:', err);
     const msg = err instanceof Error ? err.message : 'Garment classification failed.';

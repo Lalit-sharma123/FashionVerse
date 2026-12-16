@@ -4,10 +4,15 @@ import { db } from '../db/index.ts';
 import {
   battleVotes,
   communities,
+  communityEventRsvps,
+  communityEvents,
+  communityJoinRequests,
   communityMembers,
   communityPosts,
   communityVotes,
   fashionBattles,
+  fashionChallenges,
+  notifications,
   outfitCalendar,
   outfits,
   posts,
@@ -317,9 +322,12 @@ fashionRouter.get('/communities', optionalAuth, async (req: AuthRequest, res) =>
     const list = await db.select().from(communities).orderBy(desc(communities.membersCount));
 
     let joinedIds = new Set<number>();
+    let pendingReqCommunityIds = new Set<number>();
     let myVotesMap = new Map<number, string>();
+    let myRsvpEventIds = new Set<number>();
+
     if (req.dbUser) {
-      const [memberships, votes] = await Promise.all([
+      const [memberships, votes, myJoinReqs, myRsvps] = await Promise.all([
         db
           .select({ communityId: communityMembers.communityId })
           .from(communityMembers)
@@ -328,31 +336,80 @@ fashionRouter.get('/communities', optionalAuth, async (req: AuthRequest, res) =>
           .select({ communityPostId: communityVotes.communityPostId, choice: communityVotes.choice })
           .from(communityVotes)
           .where(eq(communityVotes.userId, req.dbUser.id)),
+        db
+          .select({ communityId: communityJoinRequests.communityId })
+          .from(communityJoinRequests)
+          .where(
+            and(
+              eq(communityJoinRequests.userId, req.dbUser.id),
+              eq(communityJoinRequests.status, 'pending'),
+            ),
+          ),
+        db
+          .select({ eventId: communityEventRsvps.eventId })
+          .from(communityEventRsvps)
+          .where(eq(communityEventRsvps.userId, req.dbUser.id)),
       ]);
       joinedIds = new Set(memberships.map((m) => m.communityId));
       myVotesMap = new Map(votes.map((v) => [v.communityPostId, v.choice]));
+      pendingReqCommunityIds = new Set(myJoinReqs.map((r) => r.communityId));
+      myRsvpEventIds = new Set(myRsvps.map((r) => r.eventId));
     }
 
-    const discussions = await db
-      .select({
-        id: communityPosts.id,
-        communityId: communityPosts.communityId,
-        title: communityPosts.title,
-        content: communityPosts.content,
-        postType: communityPosts.postType,
-        votesA: communityPosts.votesA,
-        votesB: communityPosts.votesB,
-        createdAt: communityPosts.createdAt,
-        authorName: users.displayName,
-        authorUsername: users.username,
-      })
-      .from(communityPosts)
-      .innerJoin(users, eq(communityPosts.authorId, users.id))
-      .orderBy(desc(communityPosts.createdAt))
-      .limit(40);
+    const [discussions, events, pendingReqs] = await Promise.all([
+      db
+        .select({
+          id: communityPosts.id,
+          communityId: communityPosts.communityId,
+          title: communityPosts.title,
+          content: communityPosts.content,
+          postType: communityPosts.postType,
+          votesA: communityPosts.votesA,
+          votesB: communityPosts.votesB,
+          createdAt: communityPosts.createdAt,
+          authorName: users.displayName,
+          authorUsername: users.username,
+        })
+        .from(communityPosts)
+        .innerJoin(users, eq(communityPosts.authorId, users.id))
+        .orderBy(desc(communityPosts.createdAt))
+        .limit(40),
+      db.select().from(communityEvents).orderBy(desc(communityEvents.createdAt)),
+      req.dbUser
+        ? db
+            .select({
+              id: communityJoinRequests.id,
+              communityId: communityJoinRequests.communityId,
+              userId: communityJoinRequests.userId,
+              message: communityJoinRequests.message,
+              status: communityJoinRequests.status,
+              createdAt: communityJoinRequests.createdAt,
+              username: users.username,
+              displayName: users.displayName,
+            })
+            .from(communityJoinRequests)
+            .innerJoin(users, eq(communityJoinRequests.userId, users.id))
+            .where(eq(communityJoinRequests.status, 'pending'))
+        : Promise.resolve([]),
+    ]);
 
     res.json({
-      communities: list.map((c) => ({ ...c, isMember: joinedIds.has(c.id) })),
+      communities: list.map((c) => {
+        const canManage =
+          Boolean(req.dbUser) &&
+          (c.creatorId === req.dbUser!.id ||
+            req.dbUser!.role === 'admin' ||
+            req.dbUser!.role === 'moderator');
+        return {
+          ...c,
+          isMember: joinedIds.has(c.id),
+          hasPendingRequest: pendingReqCommunityIds.has(c.id),
+          events: events
+            .filter((e) => e.communityId === c.id)
+            .map((e) => ({ ...e, myRsvped: myRsvpEventIds.has(e.id) })),
+          pendingRequests: canManage ? pendingReqs.filter((r) => r.communityId === c.id) : [],
+        };
+      }),
       discussions: discussions.map((d) => ({ ...d, myVote: myVotesMap.get(d.id) ?? null })),
     });
   } catch (err) {
@@ -389,7 +446,7 @@ fashionRouter.post('/communities', requireAuth, async (req: AuthRequest, res) =>
       role: 'moderator',
     });
 
-    res.status(201).json({ community: { ...created, isMember: true } });
+    res.status(201).json({ community: { ...created, isMember: true, events: [], pendingRequests: [] } });
   } catch (err) {
     console.error('Create community error:', err);
     res.status(500).json({ error: 'Failed to create community.' });
@@ -399,11 +456,23 @@ fashionRouter.post('/communities', requireAuth, async (req: AuthRequest, res) =>
 fashionRouter.post('/communities/:id/join', requireAuth, async (req: AuthRequest, res) => {
   try {
     const communityId = Number(req.params.id);
+    const user = req.dbUser!;
+    const [community] = await db
+      .select()
+      .from(communities)
+      .where(eq(communities.id, communityId))
+      .limit(1);
+
+    if (!community) {
+      res.status(404).json({ error: 'Community not found.' });
+      return;
+    }
+
     const existing = await db
       .select()
       .from(communityMembers)
       .where(
-        and(eq(communityMembers.communityId, communityId), eq(communityMembers.userId, req.dbUser!.id)),
+        and(eq(communityMembers.communityId, communityId), eq(communityMembers.userId, user.id)),
       )
       .limit(1);
 
@@ -413,26 +482,182 @@ fashionRouter.post('/communities/:id/join', requireAuth, async (req: AuthRequest
         .where(
           and(
             eq(communityMembers.communityId, communityId),
-            eq(communityMembers.userId, req.dbUser!.id),
+            eq(communityMembers.userId, user.id),
           ),
         );
       await db
         .update(communities)
         .set({ membersCount: sql`GREATEST(0, ${communities.membersCount} - 1)` })
         .where(eq(communities.id, communityId));
-      res.json({ joined: false });
+      res.json({ joined: false, pending: false });
       return;
     }
 
-    await db.insert(communityMembers).values({ communityId, userId: req.dbUser!.id });
+    if (community.isPrivate && community.creatorId !== user.id && user.role !== 'admin') {
+      await db
+        .insert(communityJoinRequests)
+        .values({
+          communityId,
+          userId: user.id,
+          message: String(req.body?.message || 'Would love to join and contribute looks.').slice(0, 300),
+          status: 'pending',
+        })
+        .onConflictDoUpdate({
+          target: [communityJoinRequests.communityId, communityJoinRequests.userId],
+          set: { status: 'pending' },
+        });
+      if (community.creatorId) {
+        await db.insert(notifications).values({
+          userId: community.creatorId,
+          type: 'community',
+          title: 'Private Community Join Request',
+          body: `${user.displayName} requested to join "${community.name}".`,
+        });
+      }
+      res.json({ joined: false, pending: true });
+      return;
+    }
+
+    await db.insert(communityMembers).values({ communityId, userId: user.id });
     await db
       .update(communities)
       .set({ membersCount: sql`${communities.membersCount} + 1` })
       .where(eq(communities.id, communityId));
-    res.json({ joined: true });
+    res.json({ joined: true, pending: false });
   } catch (err) {
     console.error('Join community error:', err);
     res.status(500).json({ error: 'Failed to update membership.' });
+  }
+});
+
+fashionRouter.post('/communities/:id/requests/:reqId/decide', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const communityId = Number(req.params.id);
+    const reqId = Number(req.params.reqId);
+    const user = req.dbUser!;
+    const decision = req.body?.decision === 'approved' ? 'approved' : 'rejected';
+
+    const [community] = await db
+      .select()
+      .from(communities)
+      .where(eq(communities.id, communityId))
+      .limit(1);
+    if (!community) {
+      res.status(404).json({ error: 'Community not found.' });
+      return;
+    }
+    const isMod =
+      community.creatorId === user.id || user.role === 'admin' || user.role === 'moderator';
+    if (!isMod) {
+      res.status(403).json({ error: 'Only community moderators or admins can review requests.' });
+      return;
+    }
+
+    const [joinReq] = await db
+      .select()
+      .from(communityJoinRequests)
+      .where(and(eq(communityJoinRequests.id, reqId), eq(communityJoinRequests.communityId, communityId)))
+      .limit(1);
+    if (!joinReq) {
+      res.status(404).json({ error: 'Join request not found.' });
+      return;
+    }
+
+    await db
+      .update(communityJoinRequests)
+      .set({ status: decision, reviewedByUserId: user.id })
+      .where(eq(communityJoinRequests.id, reqId));
+
+    if (decision === 'approved') {
+      await db
+        .insert(communityMembers)
+        .values({ communityId, userId: joinReq.userId, role: 'member' })
+        .onConflictDoNothing();
+      await db
+        .update(communities)
+        .set({ membersCount: sql`${communities.membersCount} + 1` })
+        .where(eq(communities.id, communityId));
+      await db.insert(notifications).values({
+        userId: joinReq.userId,
+        type: 'community',
+        title: 'Community Access Approved',
+        body: `You have been accepted into "${community.name}".`,
+      });
+    }
+
+    res.json({ status: decision });
+  } catch (err) {
+    console.error('Decide community join request error:', err);
+    res.status(500).json({ error: 'Failed to process join request.' });
+  }
+});
+
+fashionRouter.post('/communities/:id/events', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const communityId = Number(req.params.id);
+    const { title, description, eventDate, location } = req.body ?? {};
+    if (!title || !description || !eventDate) {
+      res.status(400).json({ error: 'Event title, description, and date are required.' });
+      return;
+    }
+    const [created] = await db
+      .insert(communityEvents)
+      .values({
+        communityId,
+        creatorId: req.dbUser!.id,
+        title: String(title).slice(0, 120),
+        description: String(description).slice(0, 500),
+        eventDate: String(eventDate).slice(0, 60),
+        location: String(location || 'Online Showcase').slice(0, 120),
+        rsvpCount: 1,
+      })
+      .returning();
+
+    await db
+      .insert(communityEventRsvps)
+      .values({ eventId: created.id, userId: req.dbUser!.id })
+      .onConflictDoNothing();
+
+    res.status(201).json({ event: { ...created, myRsvped: true } });
+  } catch (err) {
+    console.error('Create community event error:', err);
+    res.status(500).json({ error: 'Failed to host community event.' });
+  }
+});
+
+fashionRouter.post('/community-events/:eventId/rsvp', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const eventId = Number(req.params.eventId);
+    const userId = req.dbUser!.id;
+    const existing = await db
+      .select()
+      .from(communityEventRsvps)
+      .where(and(eq(communityEventRsvps.eventId, eventId), eq(communityEventRsvps.userId, userId)))
+      .limit(1);
+
+    if (existing.length > 0) {
+      await db
+        .delete(communityEventRsvps)
+        .where(and(eq(communityEventRsvps.eventId, eventId), eq(communityEventRsvps.userId, userId)));
+      const [updated] = await db
+        .update(communityEvents)
+        .set({ rsvpCount: sql`GREATEST(0, ${communityEvents.rsvpCount} - 1)` })
+        .where(eq(communityEvents.id, eventId))
+        .returning();
+      res.json({ rsvped: false, rsvpCount: updated?.rsvpCount ?? 0 });
+      return;
+    }
+
+    await db.insert(communityEventRsvps).values({ eventId, userId });
+    const [updated] = await db
+      .update(communityEvents)
+      .set({ rsvpCount: sql`${communityEvents.rsvpCount} + 1` })
+      .where(eq(communityEvents.id, eventId))
+      .returning();
+    res.json({ rsvped: true, rsvpCount: updated?.rsvpCount ?? 1 });
+  } catch (err) {
+    console.error('Event RSVP toggle error:', err);
+    res.status(500).json({ error: 'Failed to update event RSVP.' });
   }
 });
 
@@ -547,6 +772,48 @@ fashionRouter.get('/battles', optionalAuth, async (req: AuthRequest, res) => {
   }
 });
 
+fashionRouter.post('/battles', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const allowed =
+      user.role === 'admin' || user.role === 'moderator' || (user.role === 'creator' && user.isVerified);
+    if (!allowed) {
+      res.status(403).json({ error: 'Only verified creators, moderators, or admins can launch style battles.' });
+      return;
+    }
+    const { title, theme, contenderAPostId, contenderBPostId } = req.body ?? {};
+    if (!title || !theme) {
+      res.status(400).json({ error: 'Battle title and theme are required.' });
+      return;
+    }
+
+    const recentPosts = await db.select().from(posts).where(eq(posts.status, 'published')).limit(4);
+    const postAId = Number(contenderAPostId || recentPosts[0]?.id);
+    const postBId = Number(contenderBPostId || recentPosts[1]?.id || recentPosts[0]?.id);
+    if (!postAId || !postBId) {
+      res.status(400).json({ error: 'At least two published posts are required for a battle.' });
+      return;
+    }
+
+    const [created] = await db
+      .insert(fashionBattles)
+      .values({
+        title: String(title).slice(0, 120),
+        theme: String(theme).slice(0, 120),
+        contenderAPostId: postAId,
+        contenderBPostId: postBId,
+        status: 'active',
+        endsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      })
+      .returning();
+
+    res.status(201).json({ battle: created });
+  } catch (err) {
+    console.error('Create battle error:', err);
+    res.status(500).json({ error: 'Failed to launch battle.' });
+  }
+});
+
 fashionRouter.post('/battles/:id/vote', requireAuth, async (req: AuthRequest, res) => {
   try {
     const battleId = Number(req.params.id);
@@ -595,7 +862,7 @@ fashionRouter.post('/battles/:id/vote', requireAuth, async (req: AuthRequest, re
 fashionRouter.get('/challenges', optionalAuth, async (req: AuthRequest, res) => {
   try {
     await ensureSeeded();
-    const { fashionChallenges, challengeParticipants } = await import('../db/schema.ts');
+    const { challengeParticipants } = await import('../db/schema.ts');
     const [allChallenges, allEntries, leaderboard] = await Promise.all([
       db.select().from(fashionChallenges).orderBy(desc(fashionChallenges.createdAt)),
       db.select().from(challengeParticipants),
@@ -635,10 +902,44 @@ fashionRouter.get('/challenges', optionalAuth, async (req: AuthRequest, res) => 
   }
 });
 
+fashionRouter.post('/challenges', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const allowed =
+      user.role === 'admin' || user.role === 'moderator' || (user.role === 'creator' && user.isVerified);
+    if (!allowed) {
+      res.status(403).json({ error: 'Only verified creators, moderators, or admins can launch challenges.' });
+      return;
+    }
+    const { title, description, category, frequency, rewardPoints } = req.body ?? {};
+    if (!title || !description) {
+      res.status(400).json({ error: 'Challenge title and description are required.' });
+      return;
+    }
+
+    const [created] = await db
+      .insert(fashionChallenges)
+      .values({
+        title: String(title).slice(0, 120),
+        description: String(description).slice(0, 400),
+        category: String(category || 'Styling').slice(0, 60),
+        frequency: ['daily', 'weekly', 'monthly'].includes(String(frequency)) ? String(frequency) : 'weekly',
+        rewardPoints: Math.max(25, Math.min(2000, Number(rewardPoints || 150))),
+        endsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      })
+      .returning();
+
+    res.status(201).json({ challenge: { ...created, participantsCount: 0, hasJoined: false } });
+  } catch (err) {
+    console.error('Create challenge error:', err);
+    res.status(500).json({ error: 'Failed to launch fashion challenge.' });
+  }
+});
+
 fashionRouter.post('/challenges/:id/join', requireAuth, async (req: AuthRequest, res) => {
   try {
     const challengeId = Number(req.params.id);
-    const { fashionChallenges, challengeParticipants } = await import('../db/schema.ts');
+    const { challengeParticipants } = await import('../db/schema.ts');
     const [challenge] = await db
       .select()
       .from(fashionChallenges)

@@ -56,6 +56,21 @@ export const blockedUsers = pgTable(
   (table) => [uniqueIndex('blocked_users_unique').on(table.blockerId, table.blockedId)],
 );
 
+export const mutedUsers = pgTable(
+  'muted_users',
+  {
+    id: serial('id').primaryKey(),
+    muterId: integer('muter_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    mutedId: integer('muted_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('muted_users_unique').on(table.muterId, table.mutedId)],
+);
+
 export const verificationRequests = pgTable('verification_requests', {
   id: serial('id').primaryKey(),
   userId: integer('user_id')
@@ -312,6 +327,55 @@ export const communityVotes = pgTable(
   (table) => [uniqueIndex('community_votes_unique').on(table.communityPostId, table.userId)],
 );
 
+export const communityJoinRequests = pgTable(
+  'community_join_requests',
+  {
+    id: serial('id').primaryKey(),
+    communityId: integer('community_id')
+      .references(() => communities.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    message: text('message').default('').notNull(),
+    status: text('status').default('pending').notNull(), // pending | approved | rejected
+    reviewedByUserId: integer('reviewed_by_user_id').references(() => users.id),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('community_join_req_unique').on(table.communityId, table.userId)],
+);
+
+export const communityEvents = pgTable('community_events', {
+  id: serial('id').primaryKey(),
+  communityId: integer('community_id')
+    .references(() => communities.id, { onDelete: 'cascade' })
+    .notNull(),
+  creatorId: integer('creator_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  eventDate: text('event_date').notNull(),
+  location: text('location').default('Online Showcase').notNull(),
+  rsvpCount: integer('rsvp_count').default(0).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const communityEventRsvps = pgTable(
+  'community_event_rsvps',
+  {
+    id: serial('id').primaryKey(),
+    eventId: integer('event_id')
+      .references(() => communityEvents.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('community_event_rsvp_unique').on(table.eventId, table.userId)],
+);
+
 export const fashionBattles = pgTable('fashion_battles', {
   id: serial('id').primaryKey(),
   title: text('title').notNull(),
@@ -535,7 +599,9 @@ export const campaignApplications = pgTable(
       .notNull(),
     pitch: text('pitch').notNull(),
     proposedRateInr: integer('proposed_rate_inr').notNull(),
-    status: text('status').default('pending').notNull(), // pending | accepted | rejected
+    counterOfferInr: integer('counter_offer_inr'),
+    negotiationNotes: text('negotiation_notes').default('').notNull(),
+    status: text('status').default('pending').notNull(), // pending | countered | accepted | rejected
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => [uniqueIndex('campaign_app_unique').on(table.campaignId, table.creatorId)],
@@ -556,6 +622,9 @@ export const collaborations = pgTable('collaborations', {
   platformFeePct: integer('platform_fee_pct').default(15).notNull(),
   deliverableUrl: text('deliverable_url').default('').notNull(),
   deliverableNotes: text('deliverable_notes').default('').notNull(),
+  contractTerms: text('contract_terms')
+    .default('Standard FashionVerse Creator Usage Rights & #Sponsored Disclosure')
+    .notNull(),
   status: text('status').default('active').notNull(), // active | submitted | approved | disputed | completed | cancelled
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -621,10 +690,60 @@ export const subscriptions = pgTable('subscriptions', {
     .references(() => subscriptionPlans.id)
     .notNull(),
   billingCycle: text('billing_cycle').default('monthly').notNull(),
+  couponCode: text('coupon_code').default('').notNull(),
+  discountInr: integer('discount_inr').default(0).notNull(),
   status: text('status').default('active').notNull(), // active | cancelled | expired
   currentPeriodEnd: timestamp('current_period_end').notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+export const coupons = pgTable('coupons', {
+  id: serial('id').primaryKey(),
+  code: text('code').notNull().unique(),
+  description: text('description').default('').notNull(),
+  discountType: text('discount_type').default('percent').notNull(), // percent | flat
+  discountValue: integer('discount_value').notNull(),
+  maxUses: integer('max_uses').default(1000).notNull(),
+  usedCount: integer('used_count').default(0).notNull(),
+  isActive: boolean('is_active').default(true).notNull(),
+  expiresAt: timestamp('expires_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const adCampaigns = pgTable('ad_campaigns', {
+  id: serial('id').primaryKey(),
+  advertiserUserId: integer('advertiser_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  brandId: integer('brand_id').references(() => brands.id, { onDelete: 'set null' }),
+  title: text('title').notNull(),
+  targetType: text('target_type').default('post').notNull(), // post | product
+  targetId: integer('target_id').notNull(),
+  budgetInr: integer('budget_inr').notNull(),
+  dailyBudgetInr: integer('daily_budget_inr').default(500).notNull(),
+  impressionsCount: integer('impressions_count').default(0).notNull(),
+  clicksCount: integer('clicks_count').default(0).notNull(),
+  status: text('status').default('active').notNull(), // active | paused | completed
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const agencyClients = pgTable(
+  'agency_clients',
+  {
+    id: serial('id').primaryKey(),
+    agencyUserId: integer('agency_user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    brandId: integer('brand_id')
+      .references(() => brands.id, { onDelete: 'cascade' })
+      .notNull(),
+    retainerInr: integer('retainer_inr').default(25000).notNull(),
+    status: text('status').default('active').notNull(), // active | paused
+    notes: text('notes').default('').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('agency_clients_unique').on(table.agencyUserId, table.brandId)],
+);
 
 export const ledgerAccounts = pgTable('ledger_accounts', {
   id: serial('id').primaryKey(),
@@ -677,6 +796,10 @@ export const stylists = pgTable('stylists', {
   hourlyRateInr: integer('hourly_rate_inr').default(2500).notNull(),
   ratingAvg: integer('rating_avg').default(5).notNull(),
   reviewsCount: integer('reviews_count').default(0).notNull(),
+  availabilitySlots: jsonb('availability_slots')
+    .$type<string[]>()
+    .default(['Mon 11:00 AM IST', 'Wed 4:00 PM IST', 'Sat 11:00 AM IST'])
+    .notNull(),
   isVerified: boolean('is_verified').default(false).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
@@ -793,6 +916,22 @@ export const reports = pgTable('reports', {
   resolutionNotes: text('resolution_notes').default('').notNull(),
   resolvedByUserId: integer('resolved_by_user_id').references(() => users.id),
   createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const supportTickets = pgTable('support_tickets', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  subject: text('subject').notNull(),
+  category: text('category').default('general').notNull(), // general | billing | safety | creator_payout | technical
+  priority: text('priority').default('normal').notNull(), // low | normal | high
+  message: text('message').notNull(),
+  status: text('status').default('open').notNull(), // open | in_progress | resolved
+  adminReply: text('admin_reply').default('').notNull(),
+  resolvedByUserId: integer('resolved_by_user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
 export const platformSettings = pgTable('platform_settings', {

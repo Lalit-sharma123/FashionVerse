@@ -1,5 +1,19 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeftRight, Calendar, Camera, Check, Heart, Layers, Plus, Share2, Sparkles, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Calendar,
+  Camera,
+  Check,
+  Edit3,
+  Heart,
+  Layers,
+  Plus,
+  Share2,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { authFetch } from '../lib/firebase.ts';
 import type {
   CalendarEntry,
@@ -49,10 +63,22 @@ export function WardrobeView({ currentUser, onRequireSignIn }: WardrobeViewProps
   const [purchaseDate, setPurchaseDate] = useState('');
   const [collectionName, setCollectionName] = useState('');
   const [aiClassified, setAiClassified] = useState(false);
+  const [aiTags, setAiTags] = useState<string[]>([]);
   const [classifying, setClassifying] = useState(false);
   const [classifyNotice, setClassifyNotice] = useState('');
   const [classifyPhoto, setClassifyPhoto] = useState<{ base64: string; mimeType: string } | null>(null);
   const [imageUrl, setImageUrl] = useState('/src/assets/images/product_silk_trench_1797397571676.jpg');
+
+  // Edit wardrobe item modal
+  const [editingItem, setEditingItem] = useState<WardrobeItem | null>(null);
+  const [editItemName, setEditItemName] = useState('');
+  const [editItemCategory, setEditItemCategory] = useState('Jackets');
+  const [editItemColor, setEditItemColor] = useState('');
+  const [editItemBrand, setEditItemBrand] = useState('');
+  const [editItemSize, setEditItemSize] = useState('');
+  const [editItemPriceInr, setEditItemPriceInr] = useState('');
+  const [editItemCollectionName, setEditItemCollectionName] = useState('');
+  const [savingItemEdit, setSavingItemEdit] = useState(false);
 
   // Outfit studio builder
   const [outfitTitle, setOutfitTitle] = useState('');
@@ -120,6 +146,7 @@ export function WardrobeView({ currentUser, onRequireSignIn }: WardrobeViewProps
         imageUrl,
         purchaseDate: purchaseDate || undefined,
         collectionName: collectionName || undefined,
+        tags: aiTags,
         aiClassified,
       }),
     });
@@ -129,6 +156,7 @@ export function WardrobeView({ currentUser, onRequireSignIn }: WardrobeViewProps
       setPurchaseDate('');
       setCollectionName('');
       setAiClassified(false);
+      setAiTags([]);
       setClassifyNotice('');
       setClassifyPhoto(null);
       await loadWardrobeData();
@@ -170,6 +198,7 @@ export function WardrobeView({ currentUser, onRequireSignIn }: WardrobeViewProps
           setCategory(data.result.category);
         }
         if (data.result.color) setColor(data.result.color);
+        if (Array.isArray(data.result.tags)) setAiTags(data.result.tags);
         setAiClassified(true);
         setClassifyNotice(
           `AI Classified (${data.result.fabric || 'textile'} · ${data.result.styleTag || 'capsule'}) — ${data.remainingCredits ?? ''} credits left.`,
@@ -177,6 +206,43 @@ export function WardrobeView({ currentUser, onRequireSignIn }: WardrobeViewProps
       }
     } finally {
       setClassifying(false);
+    }
+  };
+
+  const openEditItem = (item: WardrobeItem) => {
+    setEditingItem(item);
+    setEditItemName(item.name);
+    setEditItemCategory(item.category);
+    setEditItemColor(item.color);
+    setEditItemBrand(item.brand || '');
+    setEditItemSize(item.size || 'M');
+    setEditItemPriceInr(String(item.priceInr || 0));
+    setEditItemCollectionName(item.collectionName || '');
+  };
+
+  const handleSaveEditItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingItem) return;
+    setSavingItemEdit(true);
+    try {
+      const res = await authFetch(`/api/v1/wardrobe/items/${editingItem.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editItemName,
+          category: editItemCategory,
+          color: editItemColor,
+          brand: editItemBrand,
+          size: editItemSize,
+          priceInr: Number(editItemPriceInr || 0),
+          collectionName: editItemCollectionName,
+        }),
+      });
+      if (res.ok) {
+        setEditingItem(null);
+        await loadWardrobeData();
+      }
+    } finally {
+      setSavingItemEdit(false);
     }
   };
 
@@ -624,6 +690,19 @@ export function WardrobeView({ currentUser, onRequireSignIn }: WardrobeViewProps
                         </button>
                       </div>
 
+                      {item.tags && item.tags.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {item.tags.slice(0, 4).map((t) => (
+                            <span
+                              key={t}
+                              className="px-2 py-0.5 text-[10px] rounded bg-[#FAF8F5] dark:bg-zinc-900 border border-[#EFEAE2] dark:border-zinc-800 text-[#6E6963] dark:text-zinc-400"
+                            >
+                              #{t}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EFEAE2] dark:border-zinc-800">
                         <div className="flex items-center gap-3">
                           <button
@@ -641,14 +720,24 @@ export function WardrobeView({ currentUser, onRequireSignIn }: WardrobeViewProps
                             {item.isAvailable ? 'Mark Laundry' : 'Mark Ready'}
                           </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteItem(item.id)}
-                          className="text-xs text-[#6E6963] hover:text-red-600 inline-flex items-center gap-1"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Remove
-                        </button>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => openEditItem(item)}
+                            className="text-xs text-[#6E6963] hover:text-violet-700 dark:hover:text-violet-400 inline-flex items-center gap-1"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteItem(item.id)}
+                            className="text-xs text-[#6E6963] hover:text-red-600 inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Remove
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1056,6 +1145,114 @@ export function WardrobeView({ currentUser, onRequireSignIn }: WardrobeViewProps
                 })}
               </div>
             )}
+          </div>
+        </div>
+      )}
+      {/* Edit Wardrobe Piece Modal */}
+      {editingItem && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-editorial text-2xl font-semibold">Edit Wardrobe Piece</h3>
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="p-1.5 rounded-md hover:bg-[#EFEAE2] dark:hover:bg-zinc-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditItem} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-medium mb-1">Garment Name</label>
+                <input
+                  type="text"
+                  required
+                  value={editItemName}
+                  onChange={(e) => setEditItemName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Category</label>
+                  <select
+                    value={editItemCategory}
+                    onChange={(e) => setEditItemCategory(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  >
+                    {WARDROBE_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Color</label>
+                  <input
+                    type="text"
+                    value={editItemColor}
+                    onChange={(e) => setEditItemColor(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Brand</label>
+                  <input
+                    type="text"
+                    value={editItemBrand}
+                    onChange={(e) => setEditItemBrand(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Size</label>
+                  <input
+                    type="text"
+                    value={editItemSize}
+                    onChange={(e) => setEditItemSize(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Price (₹)</label>
+                  <input
+                    type="number"
+                    value={editItemPriceInr}
+                    onChange={(e) => setEditItemPriceInr(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Collection / Capsule</label>
+                <input
+                  type="text"
+                  value={editItemCollectionName}
+                  onChange={(e) => setEditItemCollectionName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingItem(null)}
+                  className="px-4 py-2 border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingItemEdit}
+                  className="px-4 py-2 bg-violet-700 text-white rounded-md font-medium"
+                >
+                  {savingItemEdit ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

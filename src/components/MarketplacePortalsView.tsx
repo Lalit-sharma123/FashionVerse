@@ -1,18 +1,32 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   Briefcase,
   CalendarCheck,
   CheckCircle2,
   Download,
+  FileText,
+  Megaphone,
   MessageSquare,
   Search,
   Send,
   ShieldCheck,
+  Tag,
+  TicketCheck,
   Wallet,
 } from 'lucide-react';
 import { authFetch, optionalAuthFetch } from '../lib/firebase.ts';
-import type { BrandItem, CampaignItem, Product, UserProfile } from '../types/fashionverse.ts';
+import type {
+  AdCampaign,
+  AgencyClient,
+  BrandItem,
+  CampaignItem,
+  CouponItem,
+  Product,
+  SupportTicket,
+  UserProfile,
+} from '../types/fashionverse.ts';
 import { CommunityBattlesView } from './CommunityBattlesView.tsx';
 
 interface MarketplacePortalsViewProps {
@@ -49,12 +63,16 @@ export function MarketplacePortalsView({
   } | null>(null);
   const [brandAnalytics, setBrandAnalytics] = useState<{
     hasBrand: boolean;
+    brand?: BrandItem;
+    managedBrands?: BrandItem[];
+    campaigns?: CampaignItem[];
     metrics: {
       followersCount: number;
       productsCount: number;
       productClicks: number;
       activeCampaignsCount: number;
       totalBudgetInr: number;
+      totalSpentInr?: number;
     } | null;
   } | null>(null);
 
@@ -69,6 +87,7 @@ export function MarketplacePortalsView({
       agreedAmountInr: number;
       platformFeePct: number;
       deliverableUrl: string;
+      contractTerms?: string;
       status: string;
     }>
   >([]);
@@ -80,6 +99,8 @@ export function MarketplacePortalsView({
       creatorUsername: string;
       pitch: string;
       proposedRateInr: number;
+      counterOfferInr?: number | null;
+      negotiationNotes?: string;
       status: string;
     }>
   >([]);
@@ -143,8 +164,35 @@ export function MarketplacePortalsView({
   const [disputeCollabId, setDisputeCollabId] = useState<number | null>(null);
   const [disputeReason, setDisputeReason] = useState('');
 
-  // Brand Creation, Invite & Inventory
+  // Creator Media Kit Editor, Negotiation & Contract Terms
+  const [creatorKitNiche, setCreatorKitNiche] = useState('Editorial & Streetwear');
+  const [creatorKitAudience, setCreatorKitAudience] = useState('25000');
+  const [creatorKitEng, setCreatorKitEng] = useState('4.8');
+  const [creatorKitRate, setCreatorKitRate] = useState('15000');
+  const [creatorKitAvail, setCreatorKitAvail] = useState<'available' | 'limited' | 'booked'>('available');
+  const [creatorKitSummary, setCreatorKitSummary] = useState('');
+
+  const [counterAppId, setCounterAppId] = useState<number | null>(null);
+  const [counterRateInr, setCounterRateInr] = useState('');
+  const [counterNotes, setCounterNotes] = useState('');
+  const [editingContractId, setEditingContractId] = useState<number | null>(null);
+  const [contractTermsDraft, setContractTermsDraft] = useState('');
+
+  // Brand Creation, Agency Roster, Sponsored Ads & Inventory
   const [brandsList, setBrandsList] = useState<BrandItem[]>([]);
+  const [agencyClients, setAgencyClients] = useState<AgencyClient[]>([]);
+  const [selectedBrandId, setSelectedBrandId] = useState<number>(0);
+  const [agNewBrandName, setAgNewBrandName] = useState('');
+  const [agNewBrandCat, setAgNewBrandCat] = useState('Luxury');
+  const [agRetainerInr, setAgRetainerInr] = useState('45000');
+  const [agNotes, setAgNotes] = useState('');
+
+  const [adsList, setAdsList] = useState<AdCampaign[]>([]);
+  const [adTitle, setAdTitle] = useState('');
+  const [adTargetType, setAdTargetType] = useState<'post' | 'product'>('post');
+  const [adTargetId, setAdTargetId] = useState<number>(0);
+  const [adBudgetInr, setAdBudgetInr] = useState('2500');
+
   const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
   const [creatorsList, setCreatorsList] = useState<
     Array<{ userId: number; displayName: string; username: string }>
@@ -172,6 +220,7 @@ export function MarketplacePortalsView({
       bio: string;
       ratingAvg: number;
       reviewsCount: number;
+      availabilitySlots?: string[];
       services: Array<{
         id: number;
         title: string;
@@ -196,6 +245,9 @@ export function MarketplacePortalsView({
   const [bookingSlot, setBookingSlot] = useState('Saturday, 11:00 AM IST');
   const [newServiceTitle, setNewServiceTitle] = useState('');
   const [newServicePrice, setNewServicePrice] = useState('3500');
+  const [stylistSlotsInput, setStylistSlotsInput] = useState(
+    'Saturday 11:00 AM IST, Sunday 4:00 PM IST, Wednesday 6:30 PM IST',
+  );
 
   // Messaging & Notifications
   const [conversations, setConversations] = useState<Array<{ id: number; title: string }>>([]);
@@ -269,6 +321,15 @@ export function MarketplacePortalsView({
   const [adminAuditLogs, setAdminAuditLogs] = useState<
     Array<{ id: number; action: string; entityType: string; entityId: string; createdAt: string }>
   >([]);
+  const [adminTickets, setAdminTickets] = useState<SupportTicket[]>([]);
+  const [ticketReplyDrafts, setTicketReplyDrafts] = useState<Record<number, string>>({});
+  const [adminCoupons, setAdminCoupons] = useState<CouponItem[]>([]);
+  const [newCouponCode, setNewCouponCode] = useState('');
+  const [newCouponDesc, setNewCouponDesc] = useState('');
+  const [newCouponType, setNewCouponType] = useState<'percent' | 'flat'>('percent');
+  const [newCouponVal, setNewCouponVal] = useState('15');
+  const [adminAds, setAdminAds] = useState<AdCampaign[]>([]);
+  const [announcementDraft, setAnnouncementDraft] = useState('');
 
   const loadAll = async () => {
     setErrorMsg('');
@@ -294,25 +355,42 @@ export function MarketplacePortalsView({
     setCatalogProducts(pData.products || []);
     setCreatorsList(crData.creators || []);
     setSharePosts((fData.posts || []).map((p: { id: number; title: string }) => ({ id: p.id, title: p.title })));
+    if (fData.posts?.[0] && !adTargetId) setAdTargetId(fData.posts[0].id);
     if (cData.campaigns?.[0] && !applyCampaignId) setApplyCampaignId(cData.campaigns[0].id);
     if (cData.campaigns?.[0] && !inviteCampaignId) setInviteCampaignId(cData.campaigns[0].id);
     if (crData.creators?.[0] && !inviteCreatorId) setInviteCreatorId(crData.creators[0].userId);
 
     if (!currentUser) return;
 
-    const [collabRes, invRes, earnRes, affRes, bookRes, convRes, notifRes, cAnaRes, bAnaRes] =
-      await Promise.all([
-        authFetch('/api/v1/collaborations'),
-        authFetch('/api/v1/invitations'),
-        authFetch('/api/v1/earnings'),
-        authFetch('/api/v1/affiliates'),
-        authFetch('/api/v1/bookings'),
-        authFetch('/api/v1/messages/conversations'),
-        authFetch('/api/v1/notifications'),
-        authFetch('/api/v1/analytics/creator'),
-        authFetch('/api/v1/analytics/brand'),
-      ]);
-    const [co, inv, ea, af, bk, cv, nf, ca, ba] = await Promise.all([
+    const brandQuery = selectedBrandId ? `?brandId=${selectedBrandId}` : '';
+    const [
+      collabRes,
+      invRes,
+      earnRes,
+      affRes,
+      bookRes,
+      convRes,
+      notifRes,
+      cAnaRes,
+      bAnaRes,
+      creMeRes,
+      agRes,
+      adsRes,
+    ] = await Promise.all([
+      authFetch('/api/v1/collaborations'),
+      authFetch('/api/v1/invitations'),
+      authFetch('/api/v1/earnings'),
+      authFetch('/api/v1/affiliates'),
+      authFetch('/api/v1/bookings'),
+      authFetch('/api/v1/messages/conversations'),
+      authFetch('/api/v1/notifications'),
+      authFetch('/api/v1/analytics/creator'),
+      authFetch(`/api/v1/analytics/brand${brandQuery}`),
+      authFetch('/api/v1/creators/me'),
+      authFetch('/api/v1/agency/clients'),
+      authFetch('/api/v1/ads'),
+    ]);
+    const [co, inv, ea, af, bk, cv, nf, ca, ba, cm, ag, ad] = await Promise.all([
       collabRes.json(),
       invRes.json(),
       earnRes.json(),
@@ -322,6 +400,9 @@ export function MarketplacePortalsView({
       notifRes.json(),
       cAnaRes.json(),
       bAnaRes.json(),
+      creMeRes.json(),
+      agRes.json(),
+      adsRes.json(),
     ]);
     setCollaborations(co.collaborations || []);
     setApplications(co.applications || []);
@@ -333,32 +414,55 @@ export function MarketplacePortalsView({
     setDirectoryUsers(cv.directory || []);
     setNotificationsList(nf.notifications || []);
     if (cAnaRes.ok) setCreatorAnalytics(ca);
-    if (bAnaRes.ok) setBrandAnalytics(ba);
+    if (bAnaRes.ok) {
+      setBrandAnalytics(ba);
+      if (ba.brand?.id && !selectedBrandId) setSelectedBrandId(ba.brand.id);
+    }
+    if (creMeRes.ok && cm.creatorProfile) {
+      setCreatorKitNiche(cm.creatorProfile.niche || '');
+      setCreatorKitAudience(String(cm.creatorProfile.audienceSize ?? 25000));
+      setCreatorKitEng(String(cm.creatorProfile.engagementRatePct ?? 4.8));
+      setCreatorKitRate(String(cm.creatorProfile.ratePerPostInr ?? 15000));
+      setCreatorKitAvail(cm.creatorProfile.availabilityStatus || 'available');
+      setCreatorKitSummary(cm.creatorProfile.mediaKitSummary || '');
+    }
+    if (agRes.ok) setAgencyClients(ag.clients || []);
+    if (adsRes.ok) setAdsList(ad.ads || []);
 
     if (currentUser.role === 'admin' || currentUser.role === 'moderator') {
-      const [ov, vr, rp, dp] = await Promise.all([
+      const [ov, vr, rp, dp, tk, aAds] = await Promise.all([
         authFetch('/api/v1/admin/overview'),
         authFetch('/api/v1/admin/verifications'),
         authFetch('/api/v1/admin/reports'),
         authFetch('/api/v1/admin/disputes'),
+        authFetch('/api/v1/admin/tickets'),
+        authFetch('/api/v1/admin/ads'),
       ]);
       if (ov.ok) setAdminOverview(await ov.json());
       if (vr.ok) setAdminVerifs((await vr.json()).verifications || []);
       if (rp.ok) setAdminReports((await rp.json()).reports || []);
       if (dp.ok) setAdminDisputes((await dp.json()).disputes || []);
+      if (tk.ok) setAdminTickets((await tk.json()).tickets || []);
+      if (aAds.ok) setAdminAds((await aAds.json()).ads || []);
 
       if (currentUser.role === 'admin') {
-        const [us, py, st] = await Promise.all([
+        const [us, py, st, cp] = await Promise.all([
           authFetch('/api/v1/admin/users'),
           authFetch('/api/v1/admin/payouts'),
           authFetch('/api/v1/admin/settings'),
+          authFetch('/api/v1/admin/coupons'),
         ]);
         if (us.ok) setAdminUsers((await us.json()).users || []);
         if (py.ok) setAdminPayouts((await py.json()).payouts || []);
+        if (cp.ok) setAdminCoupons((await cp.json()).coupons || []);
         if (st.ok) {
           const stData = await st.json();
-          setPlatformSettings(stData.settings || []);
+          const settingsRows: Array<{ key: string; value: string; description: string }> =
+            stData.settings || [];
+          setPlatformSettings(settingsRows);
           setAdminAuditLogs(stData.auditLogs || []);
+          const ann = settingsRows.find((r) => r.key === 'platform_announcement');
+          if (ann) setAnnouncementDraft(ann.value);
         }
       }
     }
@@ -366,7 +470,7 @@ export function MarketplacePortalsView({
 
   useEffect(() => {
     void loadAll();
-  }, [currentUser?.id, currentUser?.role]);
+  }, [currentUser?.id, currentUser?.role, selectedBrandId]);
 
   useEffect(() => {
     if (initialPortal) setPortal(initialPortal);
@@ -698,6 +802,142 @@ export function MarketplacePortalsView({
     URL.revokeObjectURL(url);
   };
 
+  const handleSaveCreatorMediaKit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    const res = await authFetch('/api/v1/creators/me', {
+      method: 'PUT',
+      body: JSON.stringify({
+        niche: creatorKitNiche,
+        audienceSize: Number(creatorKitAudience || 1000),
+        engagementRatePct: Number(creatorKitEng || 4),
+        ratePerPostInr: Number(creatorKitRate || 10000),
+        availabilityStatus: creatorKitAvail,
+        mediaKitSummary: creatorKitSummary,
+      }),
+    });
+    if (!res.ok) {
+      const d = await res.json();
+      return setErrorMsg(d.error || 'Could not save creator media kit.');
+    }
+    setStatusMsg('Creator Media Kit & rate card updated.');
+    await loadAll();
+  };
+
+  const handleSendCounterOffer = async (e: React.FormEvent, appId: number) => {
+    e.preventDefault();
+    setErrorMsg('');
+    const res = await authFetch(`/api/v1/applications/${appId}/counter`, {
+      method: 'POST',
+      body: JSON.stringify({
+        counterOfferInr: Number(counterRateInr),
+        negotiationNotes: counterNotes,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setErrorMsg(data.error || 'Counter-offer failed.');
+    setCounterAppId(null);
+    setCounterRateInr('');
+    setCounterNotes('');
+    setStatusMsg('Counter-offer sent to creator.');
+    await loadAll();
+  };
+
+  const handleSaveContractTerms = async (e: React.FormEvent, collabId: number) => {
+    e.preventDefault();
+    setErrorMsg('');
+    const res = await authFetch(`/api/v1/collaborations/${collabId}/contract`, {
+      method: 'PUT',
+      body: JSON.stringify({ contractTerms: contractTermsDraft }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setErrorMsg(data.error || 'Could not save contract terms.');
+    setEditingContractId(null);
+    setStatusMsg('Collaboration contract terms updated.');
+    await loadAll();
+  };
+
+  const handleAddAgencyClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    const res = await authFetch('/api/v1/agency/clients', {
+      method: 'POST',
+      body: JSON.stringify({
+        newBrandName: agNewBrandName,
+        newBrandCategory: agNewBrandCat,
+        retainerInr: Number(agRetainerInr || 35000),
+        notes: agNotes,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setErrorMsg(data.error || 'Could not add agency client.');
+    setAgNewBrandName('');
+    setAgNotes('');
+    setStatusMsg('Client fashion house added to Agency roster.');
+    await loadAll();
+  };
+
+  const handleExportBrandCsv = async () => {
+    const res = await authFetch('/api/v1/analytics/brand/export');
+    if (!res.ok) return setErrorMsg('Could not export campaign analytics CSV.');
+    const csv = await res.text();
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'fashionverse-campaign-analytics.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCreateAdCampaign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    const res = await authFetch('/api/v1/ads', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: adTitle,
+        targetType: adTargetType,
+        targetId: adTargetId || (adTargetType === 'post' ? sharePosts[0]?.id : catalogProducts[0]?.id) || 1,
+        budgetInr: Number(adBudgetInr || 2500),
+        brandId: selectedBrandId || undefined,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setErrorMsg(data.error || 'Could not launch sponsored ad.');
+    setAdTitle('');
+    setStatusMsg(`Sponsored campaign "${data.ad.title}" launched & ledger debited.`);
+    await loadAll();
+  };
+
+  const handleToggleAdStatus = async (ad: AdCampaign) => {
+    const next = ad.status === 'active' ? 'paused' : 'active';
+    const res = await authFetch(`/api/v1/ads/${ad.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: next }),
+    });
+    if (res.ok) {
+      setAdsList((prev) => prev.map((a) => (a.id === ad.id ? { ...a, status: next } : a)));
+      setStatusMsg(`Campaign "${ad.title}" ${next}.`);
+    }
+  };
+
+  const handleSaveStylistSlots = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const slots = stylistSlotsInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const res = await authFetch('/api/v1/stylists/me/availability', {
+      method: 'PUT',
+      body: JSON.stringify({ availabilitySlots: slots }),
+    });
+    if (res.ok) {
+      setStatusMsg('Stylist consultation availability slots updated.');
+      await loadAll();
+    }
+  };
+
   return (
     <div className="space-y-8">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E7E2DA] dark:border-zinc-800 pb-6">
@@ -714,7 +954,7 @@ export function MarketplacePortalsView({
           {(
             [
               { id: 'creator', label: 'Creator Hub' },
-              { id: 'brand', label: 'Brand Portal' },
+              { id: 'brand', label: 'Brand & Agency Portal' },
               { id: 'stylists', label: 'Stylist Bookings' },
               { id: 'community', label: 'Communities & Battles' },
               { id: 'messages', label: 'Messages' },
@@ -900,6 +1140,12 @@ export function MarketplacePortalsView({
                           <p className="font-mono text-xs tabular-nums">
                             Agreed: ₹{col.agreedAmountInr.toLocaleString('en-IN')}
                           </p>
+                          {col.contractTerms && (
+                            <p className="text-[11px] text-[#57524C] dark:text-zinc-400 mt-1 inline-flex items-center gap-1">
+                              <FileText className="w-3 h-3 shrink-0" />
+                              Contract: {col.contractTerms}
+                            </p>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
                           {col.status === 'active' && (
@@ -913,6 +1159,16 @@ export function MarketplacePortalsView({
                           )}
                           {(col.status === 'active' || col.status === 'submitted') && (
                             <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingContractId(editingContractId === col.id ? null : col.id);
+                                  setContractTermsDraft(col.contractTerms || '');
+                                }}
+                                className="px-2.5 py-1.5 text-xs border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
+                              >
+                                Contract
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => setDisputeCollabId(disputeCollabId === col.id ? null : col.id)}
@@ -931,6 +1187,24 @@ export function MarketplacePortalsView({
                           )}
                         </div>
                       </div>
+                      {editingContractId === col.id && (
+                        <form
+                          onSubmit={(e) => handleSaveContractTerms(e, col.id)}
+                          className="flex gap-2 pt-2 border-t border-[#EFEAE2] dark:border-zinc-800"
+                        >
+                          <input
+                            type="text"
+                            required
+                            value={contractTermsDraft}
+                            onChange={(e) => setContractTermsDraft(e.target.value)}
+                            placeholder="Usage rights, exclusivity window, deliverables..."
+                            className="flex-1 px-3 py-1.5 text-xs border border-[#D7D0C5] dark:border-zinc-700 rounded bg-transparent"
+                          />
+                          <button type="submit" className="px-3 py-1.5 text-xs bg-violet-700 text-white rounded">
+                            Save Terms
+                          </button>
+                        </form>
+                      )}
                       {disputeCollabId === col.id && (
                         <form onSubmit={handleRaiseDispute} className="flex gap-2 pt-2 border-t border-[#EFEAE2] dark:border-zinc-800">
                           <input
@@ -950,6 +1224,27 @@ export function MarketplacePortalsView({
                   ))
                 )}
               </div>
+
+              {applications.some((a) => a.counterOfferInr) && (
+                <div className="space-y-2.5 pt-2">
+                  <h4 className="font-editorial text-xl font-semibold">Rate Negotiations</h4>
+                  {applications
+                    .filter((a) => a.counterOfferInr)
+                    .map((app) => (
+                      <div
+                        key={app.id}
+                        className="p-3.5 bg-white dark:bg-[#141418] border border-violet-300 dark:border-violet-800 rounded-lg text-xs space-y-1"
+                      >
+                        <p className="font-semibold">
+                          {app.campaignTitle} · Counter-Offer: ₹{app.counterOfferInr!.toLocaleString('en-IN')}
+                        </p>
+                        <p className="text-[#6E6963] dark:text-zinc-400">
+                          Original Pitch: ₹{app.proposedRateInr.toLocaleString('en-IN')} · {app.negotiationNotes || app.status}
+                        </p>
+                      </div>
+                    ))}
+                </div>
+              )}
             </div>
 
             <div className="lg:col-span-5 space-y-6">
@@ -1109,6 +1404,149 @@ export function MarketplacePortalsView({
                   )}
                 </div>
               )}
+
+              {/* Creator Media Kit & Availability Editor */}
+              {currentUser && (
+                <form
+                  onSubmit={handleSaveCreatorMediaKit}
+                  className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs"
+                >
+                  <h4 className="font-editorial text-xl font-semibold">Creator Media Kit &amp; Rate Card</h4>
+                  <input
+                    type="text"
+                    value={creatorKitNiche}
+                    onChange={(e) => setCreatorKitNiche(e.target.value)}
+                    placeholder="Primary Fashion Niche"
+                    className="w-full px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="number"
+                      value={creatorKitAudience}
+                      onChange={(e) => setCreatorKitAudience(e.target.value)}
+                      placeholder="Audience"
+                      className="px-2.5 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                    />
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={creatorKitEng}
+                      onChange={(e) => setCreatorKitEng(e.target.value)}
+                      placeholder="Eng %"
+                      className="px-2.5 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                    />
+                    <input
+                      type="number"
+                      value={creatorKitRate}
+                      onChange={(e) => setCreatorKitRate(e.target.value)}
+                      placeholder="Rate ₹"
+                      className="px-2.5 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                    />
+                  </div>
+                  <select
+                    value={creatorKitAvail}
+                    onChange={(e) => setCreatorKitAvail(e.target.value as 'available' | 'limited' | 'booked')}
+                    className="w-full px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  >
+                    <option value="available">Availability: Open for Brand Partnerships</option>
+                    <option value="limited">Availability: Limited Slots This Month</option>
+                    <option value="booked">Availability: Booked Out</option>
+                  </select>
+                  <textarea
+                    rows={2}
+                    value={creatorKitSummary}
+                    onChange={(e) => setCreatorKitSummary(e.target.value)}
+                    placeholder="Media kit pitch summary for fashion brands..."
+                    className="w-full px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                  <button
+                    type="submit"
+                    className="w-full py-2 font-medium bg-violet-700 text-white rounded-md"
+                  >
+                    Save Creator Profile
+                  </button>
+                </form>
+              )}
+
+              {/* Creator Sponsored Boost */}
+              {currentUser && (
+                <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs">
+                  <h4 className="font-editorial text-xl font-semibold flex items-center gap-2">
+                    <Megaphone className="w-4 h-4 text-violet-700 dark:text-violet-400" />
+                    Boost Look or Catalog Piece
+                  </h4>
+                  <form onSubmit={handleCreateAdCampaign} className="space-y-2.5">
+                    <input
+                      type="text"
+                      required
+                      value={adTitle}
+                      onChange={(e) => setAdTitle(e.target.value)}
+                      placeholder="Ad Campaign Name (e.g. Festive Capsule Boost)"
+                      className="w-full px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={adTargetType}
+                        onChange={(e) => {
+                          const t = e.target.value as 'post' | 'product';
+                          setAdTargetType(t);
+                          setAdTargetId(t === 'post' ? sharePosts[0]?.id || 1 : catalogProducts[0]?.id || 1);
+                        }}
+                        className="px-2.5 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                      >
+                        <option value="post">Promote Look Post</option>
+                        <option value="product">Promote Catalog Item</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={500}
+                        value={adBudgetInr}
+                        onChange={(e) => setAdBudgetInr(e.target.value)}
+                        placeholder="Budget (₹)"
+                        className="px-2.5 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                      />
+                    </div>
+                    <select
+                      value={adTargetId}
+                      onChange={(e) => setAdTargetId(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                    >
+                      {adTargetType === 'post'
+                        ? sharePosts.map((sp) => (
+                            <option key={sp.id} value={sp.id}>
+                              {sp.title}
+                            </option>
+                          ))
+                        : catalogProducts.map((cp) => (
+                            <option key={cp.id} value={cp.id}>
+                              {cp.name}
+                            </option>
+                          ))}
+                    </select>
+                    <button type="submit" className="w-full py-2 font-medium border border-violet-700 text-violet-700 dark:text-violet-400 rounded-md">
+                      Launch Boost (₹{Number(adBudgetInr || 0).toLocaleString('en-IN')})
+                    </button>
+                  </form>
+                  {adsList.length > 0 && (
+                    <div className="space-y-1.5 pt-2 border-t border-[#EFEAE2] dark:border-zinc-800">
+                      {adsList.slice(0, 4).map((ad) => (
+                        <div key={ad.id} className="flex items-center justify-between gap-2 py-1">
+                          <span className="truncate">
+                            {ad.title} · {ad.impressionsCount} imp · {ad.clicksCount} clicks
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAdStatus(ad)}
+                            className="text-violet-700 dark:text-violet-400 underline shrink-0"
+                          >
+                            {ad.status === 'active' ? 'Pause' : 'Resume'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1225,7 +1663,6 @@ export function MarketplacePortalsView({
               </button>
             </form>
 
-            {/* Invite Creator directly */}
             <form
               onSubmit={handleInviteCreator}
               className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
@@ -1276,28 +1713,137 @@ export function MarketplacePortalsView({
                 Send Direct Invite
               </button>
             </form>
+
+            {/* Agency Multi-Client Roster */}
+            <form
+              onSubmit={handleAddAgencyClient}
+              className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs"
+            >
+              <h4 className="font-editorial text-xl font-semibold">Agency Client Management</h4>
+              <input
+                type="text"
+                required
+                value={agNewBrandName}
+                onChange={(e) => setAgNewBrandName(e.target.value)}
+                placeholder="Client Fashion House Name"
+                className="w-full px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={agNewBrandCat}
+                  onChange={(e) => setAgNewBrandCat(e.target.value)}
+                  placeholder="Category"
+                  className="px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+                <input
+                  type="number"
+                  value={agRetainerInr}
+                  onChange={(e) => setAgRetainerInr(e.target.value)}
+                  placeholder="Monthly Retainer ₹"
+                  className="px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+              </div>
+              <input
+                type="text"
+                value={agNotes}
+                onChange={(e) => setAgNotes(e.target.value)}
+                placeholder="Retainer scope (creator management, PR)..."
+                className="w-full px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <button type="submit" className="w-full py-2 font-medium bg-violet-700 text-white rounded-md">
+                Onboard Agency Client
+              </button>
+              {agencyClients.length > 0 && (
+                <div className="pt-2 border-t border-[#EFEAE2] dark:border-zinc-800 space-y-1.5">
+                  {agencyClients.map((cl) => (
+                    <div key={cl.id} className="flex items-center justify-between">
+                      <span className="font-medium">{cl.brandName} ({cl.brandCategory})</span>
+                      <span className="font-mono">₹{cl.retainerInr.toLocaleString('en-IN')}/mo</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </form>
           </div>
 
           <div className="lg:col-span-7 space-y-6">
             {brandAnalytics?.hasBrand && brandAnalytics.metrics && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {[
-                  { label: 'Brand Followers', val: brandAnalytics.metrics.followersCount },
-                  { label: 'Catalog Items', val: brandAnalytics.metrics.productsCount },
-                  { label: 'Merchant Clicks', val: brandAnalytics.metrics.productClicks },
-                  {
-                    label: 'Campaign Budget',
-                    val: `₹${brandAnalytics.metrics.totalBudgetInr.toLocaleString('en-IN')}`,
-                  },
-                ].map((bm) => (
-                  <div
-                    key={bm.label}
-                    className="p-3.5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg"
-                  >
-                    <p className="text-[11px] text-[#6E6963] dark:text-zinc-400">{bm.label}</p>
-                    <p className="font-mono text-base font-semibold tabular-nums mt-0.5">{bm.val}</p>
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4 text-violet-700 dark:text-violet-400" />
+                    <span className="text-xs font-semibold uppercase tracking-wider text-[#6E6963] dark:text-zinc-400">
+                      Brand &amp; Agency Analytics
+                    </span>
+                    {brandAnalytics.managedBrands && brandAnalytics.managedBrands.length > 1 && (
+                      <select
+                        value={selectedBrandId}
+                        onChange={(e) => setSelectedBrandId(Number(e.target.value))}
+                        className="px-2.5 py-1 text-xs rounded border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                      >
+                        {brandAnalytics.managedBrands.map((mb) => (
+                          <option key={mb.id} value={mb.id}>
+                            {mb.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
-                ))}
+                  <button
+                    type="button"
+                    onClick={handleExportBrandCsv}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#D7D0C5] dark:border-zinc-700 rounded-md hover:bg-[#EFEAE2] dark:hover:bg-zinc-900"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export CSV Report
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {[
+                    { label: 'Brand Followers', val: brandAnalytics.metrics.followersCount },
+                    { label: 'Catalog Items', val: brandAnalytics.metrics.productsCount },
+                    { label: 'Merchant Clicks', val: brandAnalytics.metrics.productClicks },
+                    {
+                      label: 'Campaign Budget',
+                      val: `₹${brandAnalytics.metrics.totalBudgetInr.toLocaleString('en-IN')}`,
+                    },
+                  ].map((bm) => (
+                    <div
+                      key={bm.label}
+                      className="p-3.5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg"
+                    >
+                      <p className="text-[11px] text-[#6E6963] dark:text-zinc-400">{bm.label}</p>
+                      <p className="font-mono text-base font-semibold tabular-nums mt-0.5">{bm.val}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {brandAnalytics.campaigns && brandAnalytics.campaigns.length > 0 && (
+                  <div className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2.5">
+                    <p className="text-xs font-semibold">Campaign Budget Utilization</p>
+                    {brandAnalytics.campaigns.map((camp) => {
+                      const pct =
+                        camp.budgetInr > 0
+                          ? Math.min(100, Math.round((camp.spentInr / camp.budgetInr) * 100))
+                          : 0;
+                      return (
+                        <div key={camp.id} className="space-y-1 text-xs">
+                          <div className="flex justify-between">
+                            <span className="truncate">{camp.title}</span>
+                            <span className="font-mono tabular-nums shrink-0">
+                              ₹{camp.spentInr.toLocaleString('en-IN')} / ₹{camp.budgetInr.toLocaleString('en-IN')} ({pct}%)
+                            </span>
+                          </div>
+                          <div className="h-1.5 bg-[#EFEAE2] dark:bg-zinc-800 rounded-full overflow-hidden">
+                            <div className="h-full bg-violet-700" style={{ width: `${pct}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1358,32 +1904,72 @@ export function MarketplacePortalsView({
                 {applications.map((app) => (
                   <div
                     key={app.id}
-                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
                   >
-                    <div>
-                      <p className="text-xs text-[#6E6963] dark:text-zinc-400">
-                        {app.campaignTitle} · Status: {app.status}
-                      </p>
-                      <p className="font-semibold text-sm">
-                        <button
-                          type="button"
-                          onClick={() => onSelectUsername?.(app.creatorUsername)}
-                          className="hover:text-violet-700 dark:hover:text-violet-400 underline"
-                        >
-                          {app.creatorName} (@{app.creatorUsername})
-                        </button>{' '}
-                        — ₹{app.proposedRateInr.toLocaleString('en-IN')}
-                      </p>
-                      <p className="text-xs text-[#57524C] dark:text-zinc-300 mt-0.5">{app.pitch}</p>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs text-[#6E6963] dark:text-zinc-400">
+                          {app.campaignTitle} · Status: {app.status}
+                        </p>
+                        <p className="font-semibold text-sm">
+                          <button
+                            type="button"
+                            onClick={() => onSelectUsername?.(app.creatorUsername)}
+                            className="hover:text-violet-700 dark:hover:text-violet-400 underline"
+                          >
+                            {app.creatorName} (@{app.creatorUsername})
+                          </button>{' '}
+                          — ₹{(app.counterOfferInr ?? app.proposedRateInr).toLocaleString('en-IN')}
+                          {app.counterOfferInr ? ` (Countered from ₹${app.proposedRateInr.toLocaleString('en-IN')})` : ''}
+                        </p>
+                        <p className="text-xs text-[#57524C] dark:text-zinc-300 mt-0.5">{app.pitch}</p>
+                      </div>
+                      {(app.status === 'pending' || app.status === 'countered') && (
+                        <div className="flex flex-wrap gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCounterAppId(counterAppId === app.id ? null : app.id);
+                              setCounterRateInr(String(app.counterOfferInr || app.proposedRateInr));
+                            }}
+                            className="px-3 py-2 text-xs font-medium border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
+                          >
+                            Counter-Offer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAcceptApplication(app.id)}
+                            className="px-3.5 py-2 text-xs font-medium bg-violet-700 text-white rounded-md"
+                          >
+                            Accept &amp; Fund Escrow
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    {app.status === 'pending' && (
-                      <button
-                        type="button"
-                        onClick={() => handleAcceptApplication(app.id)}
-                        className="px-3.5 py-2 text-xs font-medium bg-violet-700 text-white rounded-md shrink-0"
+                    {counterAppId === app.id && (
+                      <form
+                        onSubmit={(e) => handleSendCounterOffer(e, app.id)}
+                        className="flex flex-wrap gap-2 pt-2 border-t border-[#EFEAE2] dark:border-zinc-800 text-xs"
                       >
-                        Accept &amp; Fund Escrow
-                      </button>
+                        <input
+                          type="number"
+                          required
+                          value={counterRateInr}
+                          onChange={(e) => setCounterRateInr(e.target.value)}
+                          placeholder="Counter ₹"
+                          className="w-28 px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                        />
+                        <input
+                          type="text"
+                          value={counterNotes}
+                          onChange={(e) => setCounterNotes(e.target.value)}
+                          placeholder="Terms or scope note..."
+                          className="flex-1 min-w-40 px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                        />
+                        <button type="submit" className="px-3 py-1.5 bg-violet-700 text-white rounded font-medium">
+                          Send Counter
+                        </button>
+                      </form>
                     )}
                   </div>
                 ))}
@@ -1402,6 +1988,11 @@ export function MarketplacePortalsView({
                         <p className="text-xs font-mono tabular-nums">
                           ₹{col.agreedAmountInr.toLocaleString('en-IN')} ({col.platformFeePct}% fee)
                         </p>
+                        {col.contractTerms && (
+                          <p className="text-[11px] text-[#57524C] dark:text-zinc-400 mt-1">
+                            Contract: {col.contractTerms}
+                          </p>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         {col.status === 'submitted' && (
@@ -1416,6 +2007,16 @@ export function MarketplacePortalsView({
                         )}
                         {(col.status === 'active' || col.status === 'submitted') && (
                           <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingContractId(editingContractId === col.id ? null : col.id);
+                                setContractTermsDraft(col.contractTerms || '');
+                              }}
+                              className="px-2.5 py-1.5 text-xs border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
+                            >
+                              Contract
+                            </button>
                             <button
                               type="button"
                               onClick={() => setDisputeCollabId(disputeCollabId === col.id ? null : col.id)}
@@ -1434,6 +2035,24 @@ export function MarketplacePortalsView({
                         )}
                       </div>
                     </div>
+                    {editingContractId === col.id && (
+                      <form
+                        onSubmit={(e) => handleSaveContractTerms(e, col.id)}
+                        className="flex gap-2 pt-2 border-t border-[#EFEAE2] dark:border-zinc-800"
+                      >
+                        <input
+                          type="text"
+                          required
+                          value={contractTermsDraft}
+                          onChange={(e) => setContractTermsDraft(e.target.value)}
+                          placeholder="Usage rights, exclusivity window, deliverables..."
+                          className="flex-1 px-3 py-1.5 text-xs border border-[#D7D0C5] dark:border-zinc-700 rounded bg-transparent"
+                        />
+                        <button type="submit" className="px-3 py-1.5 text-xs bg-violet-700 text-white rounded">
+                          Save Terms
+                        </button>
+                      </form>
+                    )}
                     {disputeCollabId === col.id && (
                       <form onSubmit={handleRaiseDispute} className="flex gap-2 pt-2 border-t border-[#EFEAE2] dark:border-zinc-800">
                         <input
@@ -1484,6 +2103,25 @@ export function MarketplacePortalsView({
                   </p>
                   <h4 className="font-editorial text-2xl font-semibold">{s.displayName}</h4>
                   <p className="text-sm text-[#57524C] dark:text-zinc-300 mt-1">{s.bio}</p>
+                  {s.availabilitySlots && s.availabilitySlots.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2">
+                      <span className="text-[11px] text-[#6E6963] dark:text-zinc-400">Open slots:</span>
+                      {s.availabilitySlots.map((slot) => (
+                        <button
+                          key={slot}
+                          type="button"
+                          onClick={() => setBookingSlot(slot)}
+                          className={`px-2 py-0.5 text-[11px] rounded border ${
+                            bookingSlot === slot
+                              ? 'border-violet-700 bg-violet-700 text-white'
+                              : 'border-[#D7D0C5] dark:border-zinc-700 hover:border-violet-700'
+                          }`}
+                        >
+                          {slot}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-2.5 pt-2 border-t border-[#EFEAE2] dark:border-zinc-800">
@@ -1514,6 +2152,28 @@ export function MarketplacePortalsView({
           </div>
 
           <div className="lg:col-span-5 space-y-6">
+            {currentUser && (
+              <form
+                onSubmit={handleSaveStylistSlots}
+                className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs"
+              >
+                <h4 className="font-editorial text-xl font-semibold">Manage Stylist Availability Slots</h4>
+                <input
+                  type="text"
+                  value={stylistSlotsInput}
+                  onChange={(e) => setStylistSlotsInput(e.target.value)}
+                  placeholder="Comma-separated consultation slots..."
+                  className="w-full px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+                <button
+                  type="submit"
+                  className="w-full py-2 font-medium border border-violet-700 text-violet-700 dark:text-violet-400 rounded-md"
+                >
+                  Save Consultation Slots
+                </button>
+              </form>
+            )}
+
             {currentUser && (
               <form
                 onSubmit={handleCreateStylistService}
@@ -1781,12 +2441,18 @@ export function MarketplacePortalsView({
 
           {adminOverview && (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 {[
                   { label: 'Total Users', val: adminOverview.metrics.totalUsers },
                   { label: 'Published Looks', val: adminOverview.metrics.totalPosts },
                   { label: 'Active Campaigns', val: adminOverview.metrics.activeCampaigns },
                   { label: 'Open Disputes', val: adminOverview.metrics.openDisputes ?? 0 },
+                  { label: 'Open Tickets', val: adminOverview.metrics.openTickets ?? 0 },
+                  { label: 'Active Ads', val: adminOverview.metrics.activeAds ?? 0 },
+                  {
+                    label: 'Estimated MRR',
+                    val: `₹${(adminOverview.metrics.estimatedMrrInr || 0).toLocaleString('en-IN')}`,
+                  },
                   {
                     label: 'Platform Revenue (INR)',
                     val: `₹${(adminOverview.metrics.totalPlatformRevenueInr || 0).toLocaleString('en-IN')}`,
@@ -2046,6 +2712,185 @@ export function MarketplacePortalsView({
                         </button>
                       </div>
                     )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Platform Announcement Broadcast & Settings */}
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs">
+              <h4 className="font-editorial text-xl font-semibold">Platform Announcement Banner</h4>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={announcementDraft}
+                  onChange={(e) => setAnnouncementDraft(e.target.value)}
+                  placeholder="Global editorial banner shown at top of Feed..."
+                  className="flex-1 px-3 py-2 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await authFetch('/api/v1/admin/settings', {
+                      method: 'PUT',
+                      body: JSON.stringify({
+                        key: 'platform_announcement',
+                        value: announcementDraft,
+                        description: 'Global editorial announcement banner',
+                      }),
+                    });
+                    setStatusMsg('Platform announcement banner updated.');
+                  }}
+                  className="px-3 py-2 bg-violet-700 text-white rounded font-medium shrink-0"
+                >
+                  Publish Banner
+                </button>
+              </div>
+            </div>
+
+            {/* Support Tickets Moderation Queue */}
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs">
+              <h4 className="font-editorial text-xl font-semibold flex items-center gap-2">
+                <TicketCheck className="w-4 h-4 text-violet-700 dark:text-violet-400" />
+                Support Tickets Queue ({adminTickets.length})
+              </h4>
+              {adminTickets.length === 0 ? (
+                <p className="text-[#6E6963]">No support tickets queued.</p>
+              ) : (
+                adminTickets.slice(0, 8).map((tk) => (
+                  <div
+                    key={tk.id}
+                    className="p-3 border border-[#EFEAE2] dark:border-zinc-800 rounded space-y-2"
+                  >
+                    <div className="flex justify-between gap-2">
+                      <span className="font-semibold">
+                        {tk.subject} · {tk.userName}
+                      </span>
+                      <span className="capitalize text-[#6E6963]">
+                        {tk.status} · {tk.priority}
+                      </span>
+                    </div>
+                    <p className="text-[#57524C] dark:text-zinc-300">{tk.message}</p>
+                    {tk.status !== 'resolved' && (
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={ticketReplyDrafts[tk.id] || ''}
+                          onChange={(e) =>
+                            setTicketReplyDrafts((prev) => ({ ...prev, [tk.id]: e.target.value }))
+                          }
+                          placeholder="Reply to member..."
+                          className="flex-1 px-2.5 py-1 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await authFetch(`/api/v1/admin/tickets/${tk.id}/resolve`, {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                status: 'resolved',
+                                adminReply: ticketReplyDrafts[tk.id] || 'Resolved by FashionVerse Support.',
+                              }),
+                            });
+                            setStatusMsg(`Ticket #${tk.id} resolved.`);
+                            await loadAll();
+                          }}
+                          className="px-3 py-1 bg-emerald-700 text-white rounded shrink-0"
+                        >
+                          Reply &amp; Resolve
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Promo Coupons Management */}
+            {currentUser?.role === 'admin' && (
+              <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs">
+                <h4 className="font-editorial text-xl font-semibold flex items-center gap-2">
+                  <Tag className="w-4 h-4 text-violet-700 dark:text-violet-400" />
+                  Subscription Promo Coupons
+                </h4>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const res = await authFetch('/api/v1/admin/coupons', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        code: newCouponCode,
+                        description: newCouponDesc,
+                        discountType: newCouponType,
+                        discountValue: Number(newCouponVal || 15),
+                      }),
+                    });
+                    if (res.ok) {
+                      setNewCouponCode('');
+                      setNewCouponDesc('');
+                      setStatusMsg('Promo coupon created.');
+                      await loadAll();
+                    }
+                  }}
+                  className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+                >
+                  <input
+                    type="text"
+                    required
+                    value={newCouponCode}
+                    onChange={(e) => setNewCouponCode(e.target.value.toUpperCase())}
+                    placeholder="CODE"
+                    className="px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                  <select
+                    value={newCouponType}
+                    onChange={(e) => setNewCouponType(e.target.value as 'percent' | 'flat')}
+                    className="px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  >
+                    <option value="percent">% Discount</option>
+                    <option value="flat">Flat ₹ Off</option>
+                  </select>
+                  <input
+                    type="number"
+                    required
+                    value={newCouponVal}
+                    onChange={(e) => setNewCouponVal(e.target.value)}
+                    placeholder="Value"
+                    className="px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                  <button type="submit" className="px-3 py-1.5 bg-violet-700 text-white rounded font-medium">
+                    Create
+                  </button>
+                </form>
+                <div className="space-y-1.5">
+                  {adminCoupons.map((cp) => (
+                    <div key={cp.id} className="flex justify-between py-1 border-b border-[#EFEAE2] dark:border-zinc-900">
+                      <span className="font-mono font-semibold">
+                        {cp.code} ({cp.discountType === 'percent' ? `${cp.discountValue}%` : `₹${cp.discountValue}`})
+                      </span>
+                      <span className="text-[#6E6963]">
+                        {cp.usedCount} / {cp.maxUses} used
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Sponsored Ads Overview */}
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs">
+              <h4 className="font-editorial text-xl font-semibold">Sponsored Ad Campaigns ({adminAds.length})</h4>
+              {adminAds.length === 0 ? (
+                <p className="text-[#6E6963]">No promoted ads active.</p>
+              ) : (
+                adminAds.slice(0, 6).map((ad) => (
+                  <div key={ad.id} className="flex justify-between py-1.5 border-b border-[#EFEAE2] dark:border-zinc-900">
+                    <span>
+                      {ad.title} ({ad.targetType} #{ad.targetId})
+                    </span>
+                    <span className="font-mono">
+                      ₹{ad.budgetInr.toLocaleString('en-IN')} · {ad.status}
+                    </span>
                   </div>
                 ))
               )}

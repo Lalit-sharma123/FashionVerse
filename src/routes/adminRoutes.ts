@@ -2,11 +2,14 @@ import { Router } from 'express';
 import { count, desc, eq, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
+  adCampaigns,
   aiRequests,
   auditLogs,
+  bookings,
   brands,
   campaigns,
   collaborations,
+  coupons,
   disputes,
   ledgerAccounts,
   ledgerEntries,
@@ -16,6 +19,7 @@ import {
   posts,
   reports,
   subscriptions,
+  supportTickets,
   users,
   verificationRequests,
 } from '../db/schema.ts';
@@ -38,6 +42,9 @@ adminRouter.get('/overview', requirePermission('moderation:act'), async (_req, r
       [{ value: openDisputesCount }],
       [{ value: pendingPayoutsCount }],
       [{ value: totalAiCalls }],
+      [{ value: openTickets }],
+      [{ value: activeAds }],
+      [{ value: totalBookings }],
     ] = await Promise.all([
       db.select({ value: count() }).from(users),
       db.select({ value: count() }).from(posts),
@@ -48,6 +55,9 @@ adminRouter.get('/overview', requirePermission('moderation:act'), async (_req, r
       db.select({ value: count() }).from(disputes).where(eq(disputes.status, 'open')),
       db.select({ value: count() }).from(payoutRequests).where(eq(payoutRequests.status, 'pending')),
       db.select({ value: count() }).from(aiRequests),
+      db.select({ value: count() }).from(supportTickets).where(eq(supportTickets.status, 'open')),
+      db.select({ value: count() }).from(adCampaigns).where(eq(adCampaigns.status, 'active')),
+      db.select({ value: count() }).from(bookings),
     ]);
 
     const platformRevAcc = await getOrCreateLedgerAccount(null, 'platform_revenue');
@@ -81,6 +91,10 @@ adminRouter.get('/overview', requirePermission('moderation:act'), async (_req, r
         openDisputes: Number(openDisputesCount),
         pendingPayouts: Number(pendingPayoutsCount),
         totalAiCalls: Number(totalAiCalls),
+        openTickets: Number(openTickets),
+        activeAds: Number(activeAds),
+        totalBookings: Number(totalBookings),
+        estimatedMrrInr: Number(activeSubs) * 799,
         totalPlatformRevenueInr: totalRevenueInr,
       },
       revenueBySource,
@@ -502,16 +516,24 @@ adminRouter.get('/settings', requirePermission('admin:full'), async (_req, res) 
 
 adminRouter.put('/settings', requirePermission('admin:full'), async (req: AuthRequest, res) => {
   try {
-    const { key, value } = req.body ?? {};
+    const { key, value, description } = req.body ?? {};
     if (!key || value === undefined) {
       res.status(400).json({ error: 'Key and value are required.' });
       return;
     }
 
     const [updated] = await db
-      .update(platformSettings)
-      .set({ value: String(value), updatedByUserId: req.dbUser!.id, updatedAt: new Date() })
-      .where(eq(platformSettings.key, String(key)))
+      .insert(platformSettings)
+      .values({
+        key: String(key),
+        value: String(value),
+        description: String(description || 'Configured via Admin Console'),
+        updatedByUserId: req.dbUser!.id,
+      })
+      .onConflictDoUpdate({
+        target: platformSettings.key,
+        set: { value: String(value), updatedByUserId: req.dbUser!.id, updatedAt: new Date() },
+      })
       .returning();
 
     await db.insert(auditLogs).values({
@@ -526,6 +548,117 @@ adminRouter.put('/settings', requirePermission('admin:full'), async (req: AuthRe
   } catch (err) {
     console.error('Update setting error:', err);
     res.status(500).json({ error: 'Failed to update platform setting.' });
+  }
+});
+
+// Support Tickets Moderation Queue
+adminRouter.get('/tickets', requirePermission('moderation:act'), async (_req, res) => {
+  try {
+    const rows = await db
+      .select({
+        id: supportTickets.id,
+        userId: supportTickets.userId,
+        userName: users.displayName,
+        userEmail: users.email,
+        subject: supportTickets.subject,
+        category: supportTickets.category,
+        priority: supportTickets.priority,
+        message: supportTickets.message,
+        status: supportTickets.status,
+        adminReply: supportTickets.adminReply,
+        createdAt: supportTickets.createdAt,
+        updatedAt: supportTickets.updatedAt,
+      })
+      .from(supportTickets)
+      .innerJoin(users, eq(supportTickets.userId, users.id))
+      .orderBy(desc(supportTickets.createdAt));
+
+    res.json({ tickets: rows });
+  } catch (err) {
+    console.error('Admin tickets fetch error:', err);
+    res.status(500).json({ error: 'Failed to load support tickets.' });
+  }
+});
+
+adminRouter.post('/tickets/:id/resolve', requirePermission('moderation:act'), async (req: AuthRequest, res) => {
+  try {
+    const ticketId = Number(req.params.id);
+    const { status, adminReply } = req.body ?? {};
+    const nextStatus = ['in_progress', 'resolved'].includes(String(status)) ? String(status) : 'resolved';
+
+    const [updated] = await db
+      .update(supportTickets)
+      .set({
+        status: nextStatus,
+        adminReply: String(adminReply || 'Resolved by FashionVerse Support Team.').slice(0, 800),
+        resolvedByUserId: req.dbUser!.id,
+        updatedAt: new Date(),
+      })
+      .where(eq(supportTickets.id, ticketId))
+      .returning();
+
+    if (!updated) {
+      res.status(404).json({ error: 'Ticket not found.' });
+      return;
+    }
+
+    await db.insert(notifications).values({
+      userId: updated.userId,
+      type: 'support',
+      title: `Support Ticket #${updated.id} Updated`,
+      body: updated.adminReply.slice(0, 120),
+    });
+
+    res.json({ ticket: updated });
+  } catch (err) {
+    console.error('Resolve ticket error:', err);
+    res.status(500).json({ error: 'Failed to update support ticket.' });
+  }
+});
+
+// Promo Coupons Management
+adminRouter.get('/coupons', requirePermission('admin:full'), async (_req, res) => {
+  try {
+    const rows = await db.select().from(coupons).orderBy(desc(coupons.createdAt));
+    res.json({ coupons: rows });
+  } catch (err) {
+    console.error('Admin coupons fetch error:', err);
+    res.status(500).json({ error: 'Failed to load coupons.' });
+  }
+});
+
+adminRouter.post('/coupons', requirePermission('admin:full'), async (req: AuthRequest, res) => {
+  try {
+    const { code, description, discountType, discountValue, maxUses } = req.body ?? {};
+    if (!code || !discountValue) {
+      res.status(400).json({ error: 'Coupon code and discount value are required.' });
+      return;
+    }
+    const [created] = await db
+      .insert(coupons)
+      .values({
+        code: String(code).trim().toUpperCase().slice(0, 30),
+        description: String(description || 'Seasonal FashionVerse Promo').slice(0, 140),
+        discountType: discountType === 'flat' ? 'flat' : 'percent',
+        discountValue: Math.max(1, Number(discountValue)),
+        maxUses: Math.max(1, Number(maxUses || 500)),
+        isActive: true,
+      })
+      .returning();
+    res.status(201).json({ coupon: created });
+  } catch (err) {
+    console.error('Create coupon error:', err);
+    res.status(500).json({ error: 'Failed to create promo coupon.' });
+  }
+});
+
+adminRouter.get('/ads', requirePermission('moderation:act'), async (_req, res) => {
+  try {
+    const rows = await db.select().from(adCampaigns).orderBy(desc(adCampaigns.createdAt));
+    res.json({ ads: rows });
+  } catch (err) {
+    console.error('Admin ads fetch error:', err);
+    res.status(500).json({ error: 'Failed to load ad campaigns.' });
   }
 });
 

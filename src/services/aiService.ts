@@ -297,7 +297,7 @@ export async function runAiWardrobeClassify(params: {
 
   inputBlocks.push({
     type: 'text',
-    text: `Classify this wardrobe garment into one of [Tops, Bottoms, Dresses, Outerwear, Footwear, Bags, Accessories, Jewelry]. Garment details: "${params.description}". Suggest a concise item name, primary color, style tags (3-5), and a pairing tip.`,
+    text: `Classify this wardrobe garment into exactly one of [Shirts, T-shirts, Jeans, Trousers, Dresses, Skirts, Jackets, Coats, Shoes, Bags, Accessories, Ethnic Wear, Sportswear, Watches]. Garment details: "${params.description}". Suggest a concise item name, primary color, fabric composition, fashion styleTag, 3-5 style tags, and a pairing tip.`,
   });
 
   const interaction = await ai.interactions.create({
@@ -315,10 +315,12 @@ export async function runAiWardrobeClassify(params: {
           suggestedName: { type: 'string' },
           category: { type: 'string' },
           color: { type: 'string' },
+          fabric: { type: 'string' },
+          styleTag: { type: 'string' },
           tags: { type: 'array', items: { type: 'string' } },
           pairingTip: { type: 'string' },
         },
-        required: ['suggestedName', 'category', 'color', 'tags', 'pairingTip'],
+        required: ['suggestedName', 'category', 'color', 'fabric', 'styleTag', 'tags', 'pairingTip'],
       },
     },
   });
@@ -329,6 +331,8 @@ export async function runAiWardrobeClassify(params: {
     suggestedName: string;
     category: string;
     color: string;
+    fabric: string;
+    styleTag: string;
     tags: string[];
     pairingTip: string;
   };

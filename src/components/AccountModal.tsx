@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { LogOut, Moon, Shield, Sparkles, Sun, User, X } from 'lucide-react';
+import { LifeBuoy, LogOut, Moon, Shield, Sparkles, Sun, Tag, User, X } from 'lucide-react';
 import { authFetch } from '../lib/firebase.ts';
-import type { SubscriptionPlan, UserProfile } from '../types/fashionverse.ts';
+import type { SubscriptionPlan, SupportTicket, UserProfile } from '../types/fashionverse.ts';
 
 interface AccountModalProps {
   open: boolean;
@@ -30,7 +30,7 @@ export function AccountModal({
   onOpenPublicProfile,
   onOpenOnboarding,
 }: AccountModalProps) {
-  const [tab, setTab] = useState<'profile' | 'verify' | 'plans' | 'saved' | 'privacy'>('profile');
+  const [tab, setTab] = useState<'profile' | 'verify' | 'plans' | 'saved' | 'privacy' | 'support'>('profile');
   const [displayName, setDisplayName] = useState(currentUser.displayName);
   const [bio, setBio] = useState(currentUser.bio);
   const [location, setLocation] = useState(currentUser.location);
@@ -72,8 +72,28 @@ export function AccountModal({
   const [blockedUsers, setBlockedUsers] = useState<
     Array<{ id: number; username: string; displayName: string; avatarUrl: string }>
   >([]);
+  const [mutedUsers, setMutedUsers] = useState<
+    Array<{ id: number; username: string; displayName: string; avatarUrl: string }>
+  >([]);
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+
+  // Coupon state
+  const [couponCode, setCouponCode] = useState('');
+  const [couponInfo, setCouponInfo] = useState<{
+    code: string;
+    description: string;
+    discountType: string;
+    discountValue: number;
+  } | null>(null);
+  const [couponError, setCouponError] = useState('');
+
+  // Support tickets state
+  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
+  const [ticketSubject, setTicketSubject] = useState('');
+  const [ticketCategory, setTicketCategory] = useState('account');
+  const [ticketPriority, setTicketPriority] = useState('normal');
+  const [ticketMessage, setTicketMessage] = useState('');
 
   const [feedback, setFeedback] = useState('');
 
@@ -137,6 +157,16 @@ export function AccountModal({
       .then((r) => r.json())
       .then((d) => setBlockedUsers(d.blockedUsers || []))
       .catch(() => {});
+
+    authFetch('/api/v1/auth/me/muted')
+      .then((r) => r.json())
+      .then((d) => setMutedUsers(d.mutedUsers || []))
+      .catch(() => {});
+
+    authFetch('/api/v1/support-tickets')
+      .then((r) => r.json())
+      .then((d) => setSupportTickets(d.tickets || []))
+      .catch(() => {});
   }, [open]);
 
   if (!open) return null;
@@ -191,6 +221,48 @@ export function AccountModal({
     }
   };
 
+  const handleUnmuteUser = async (userId: number) => {
+    const res = await authFetch(`/api/v1/auth/users/${userId}/mute`, { method: 'POST' });
+    if (res.ok) {
+      setMutedUsers((prev) => prev.filter((u) => u.id !== userId));
+      setFeedback('Account unmuted.');
+    }
+  };
+
+  const handleValidateCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCouponError('');
+    setCouponInfo(null);
+    if (!couponCode.trim()) return;
+    const res = await fetch(`/api/v1/coupons/validate?code=${encodeURIComponent(couponCode.trim())}`);
+    const data = await res.json();
+    if (!res.ok) {
+      setCouponError(data.error || 'Invalid coupon code.');
+      return;
+    }
+    setCouponInfo(data.coupon);
+  };
+
+  const handleSubmitTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await authFetch('/api/v1/support-tickets', {
+      method: 'POST',
+      body: JSON.stringify({
+        subject: ticketSubject,
+        category: ticketCategory,
+        priority: ticketPriority,
+        message: ticketMessage,
+      }),
+    });
+    const data = await res.json();
+    if (res.ok && data.ticket) {
+      setSupportTickets((prev) => [data.ticket, ...prev]);
+      setTicketSubject('');
+      setTicketMessage('');
+      setFeedback('Support ticket submitted. Our team will reply shortly.');
+    }
+  };
+
   const handleDeactivateAccount = async () => {
     const res = await authFetch('/api/v1/auth/me/deactivate', { method: 'POST' });
     if (res.ok) {
@@ -227,12 +299,23 @@ export function AccountModal({
   const handleSubscribe = async (planSlug: string) => {
     const res = await authFetch('/api/v1/subscriptions/checkout', {
       method: 'POST',
-      body: JSON.stringify({ planSlug, billingCycle }),
+      body: JSON.stringify({
+        planSlug,
+        billingCycle,
+        couponCode: couponInfo?.code || couponCode.trim() || undefined,
+      }),
     });
+    const data = await res.json();
     if (res.ok) {
-      setFeedback(`Subscribed to ${planSlug} (${billingCycle}).`);
+      setFeedback(
+        data.discountInr > 0
+          ? `Subscribed to ${planSlug} (${billingCycle}) with ₹${data.discountInr} promo discount.`
+          : `Subscribed to ${planSlug} (${billingCycle}).`,
+      );
       await loadBillingHistory();
       await onRefreshAccount();
+    } else {
+      setFeedback(data.error || 'Subscription checkout failed.');
     }
   };
 
@@ -325,6 +408,7 @@ export function AccountModal({
               { id: 'plans', label: 'Plans & Billing' },
               { id: 'saved', label: 'Saved Looks' },
               { id: 'privacy', label: 'Privacy & Safety' },
+              { id: 'support', label: 'Support' },
             ] as const
           ).map((t) => (
             <button
@@ -491,9 +575,42 @@ export function AccountModal({
               </div>
             </div>
 
+            <form onSubmit={handleValidateCoupon} className="flex flex-wrap items-center gap-2 p-3 rounded-lg border border-[#E7E2DA] dark:border-zinc-800 bg-[#FAF8F5] dark:bg-zinc-900/50 text-xs">
+              <Tag className="w-4 h-4 text-violet-700 dark:text-violet-400 shrink-0" />
+              <input
+                type="text"
+                value={couponCode}
+                onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                placeholder="Promo code (e.g. FASHION20, ATELIER500)"
+                className="flex-1 min-w-44 px-3 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-[#141418]"
+              />
+              <button
+                type="submit"
+                className="px-3 py-1.5 font-medium border border-violet-700 text-violet-700 dark:text-violet-400 rounded hover:bg-violet-50 dark:hover:bg-violet-950/30"
+              >
+                Apply Coupon
+              </button>
+              {couponInfo && (
+                <span className="w-full text-emerald-700 dark:text-emerald-400 font-medium">
+                  Applied {couponInfo.code}: {couponInfo.description} (
+                  {couponInfo.discountType === 'percent'
+                    ? `${couponInfo.discountValue}% off`
+                    : `₹${couponInfo.discountValue} off`}
+                  )
+                </span>
+              )}
+              {couponError && <span className="w-full text-red-600 dark:text-red-400">{couponError}</span>}
+            </form>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {plans.map((p) => {
-                const price = billingCycle === 'yearly' ? p.yearlyPriceInr : p.monthlyPriceInr;
+                const basePrice = billingCycle === 'yearly' ? p.yearlyPriceInr : p.monthlyPriceInr;
+                const discountedPrice =
+                  couponInfo && basePrice > 0
+                    ? couponInfo.discountType === 'percent'
+                      ? Math.max(0, Math.round(basePrice * (1 - couponInfo.discountValue / 100)))
+                      : Math.max(0, basePrice - couponInfo.discountValue)
+                    : basePrice;
                 const isCurrent = currentSubscription.planSlug === p.slug;
                 return (
                   <div
@@ -506,7 +623,17 @@ export function AccountModal({
                       </p>
                       <h4 className="font-editorial text-xl font-semibold">{p.name}</h4>
                       <p className="font-mono text-lg font-semibold tabular-nums">
-                        ₹{price.toLocaleString('en-IN')} / {billingCycle === 'yearly' ? 'yr' : 'mo'}
+                        {discountedPrice < basePrice ? (
+                          <>
+                            <span className="line-through text-xs text-[#6E6963] mr-2">
+                              ₹{basePrice.toLocaleString('en-IN')}
+                            </span>
+                            ₹{discountedPrice.toLocaleString('en-IN')}
+                          </>
+                        ) : (
+                          <>₹{basePrice.toLocaleString('en-IN')}</>
+                        )}{' '}
+                        / {billingCycle === 'yearly' ? 'yr' : 'mo'}
                       </p>
                       <ul className="text-xs text-[#57524C] dark:text-zinc-300 space-y-1 pt-1">
                         {p.features.map((f, idx) => (
@@ -692,6 +819,33 @@ export function AccountModal({
             </div>
 
             <div className="p-4 border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2.5">
+              <h4 className="font-semibold text-sm">Muted Accounts ({mutedUsers.length})</h4>
+              {mutedUsers.length === 0 ? (
+                <p className="text-[#6E6963] dark:text-zinc-400">
+                  You have not muted any accounts from your feed.
+                </p>
+              ) : (
+                mutedUsers.map((u) => (
+                  <div
+                    key={u.id}
+                    className="flex items-center justify-between p-2 border border-[#EFEAE2] dark:border-zinc-800 rounded"
+                  >
+                    <span>
+                      {u.displayName} (@{u.username})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleUnmuteUser(u.id)}
+                      className="text-violet-700 dark:text-violet-400 font-medium hover:underline"
+                    >
+                      Unmute
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="p-4 border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2.5">
               <h4 className="font-semibold text-sm">Active Sessions &amp; Login History</h4>
               {sessions.length === 0 ? (
                 <p className="text-[#6E6963] dark:text-zinc-400">Current session active.</p>
@@ -777,6 +931,91 @@ export function AccountModal({
                     Keep Account
                   </button>
                 </div>
+              )}
+            </div>
+          </div>
+        )}
+        {tab === 'support' && (
+          <div className="space-y-5 text-xs">
+            <form
+              onSubmit={handleSubmitTicket}
+              className="p-4 border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
+            >
+              <h4 className="font-semibold text-sm flex items-center gap-1.5">
+                <LifeBuoy className="w-4 h-4 text-violet-700 dark:text-violet-400" />
+                Submit Help &amp; Support Ticket
+              </h4>
+              <input
+                type="text"
+                required
+                value={ticketSubject}
+                onChange={(e) => setTicketSubject(e.target.value)}
+                placeholder="Subject (e.g. Payout verification or Campaign dispute inquiry)"
+                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={ticketCategory}
+                  onChange={(e) => setTicketCategory(e.target.value)}
+                  className="px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                >
+                  <option value="account">Account &amp; Verification</option>
+                  <option value="billing">Plans &amp; Billing</option>
+                  <option value="marketplace">Brand &amp; Creator Escrow</option>
+                  <option value="safety">Safety &amp; Moderation</option>
+                </select>
+                <select
+                  value={ticketPriority}
+                  onChange={(e) => setTicketPriority(e.target.value)}
+                  className="px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                >
+                  <option value="normal">Normal Priority</option>
+                  <option value="high">High Priority</option>
+                </select>
+              </div>
+              <textarea
+                rows={3}
+                required
+                value={ticketMessage}
+                onChange={(e) => setTicketMessage(e.target.value)}
+                placeholder="Describe what you need help with..."
+                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 font-medium bg-violet-700 text-white rounded-md"
+              >
+                Send Ticket
+              </button>
+            </form>
+
+            <div className="space-y-2.5">
+              <h4 className="font-semibold text-sm">My Support Tickets ({supportTickets.length})</h4>
+              {supportTickets.length === 0 ? (
+                <p className="text-[#6E6963] dark:text-zinc-400">No support tickets submitted yet.</p>
+              ) : (
+                supportTickets.map((t) => (
+                  <div
+                    key={t.id}
+                    className="p-3 border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-sm">{t.subject}</span>
+                      <span className="px-2 py-0.5 rounded bg-[#EFEAE2] dark:bg-zinc-900 capitalize">
+                        {t.status} · {t.priority}
+                      </span>
+                    </div>
+                    <p className="text-[#57524C] dark:text-zinc-300">{t.message}</p>
+                    {t.adminReply && (
+                      <div className="p-2 rounded bg-violet-50/70 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-800">
+                        <span className="font-semibold text-violet-800 dark:text-violet-300">
+                          Support Reply:{' '}
+                        </span>
+                        <span>{t.adminReply}</span>
+                      </div>
+                    )}
+                  </div>
+                ))
               )}
             </div>
           </div>

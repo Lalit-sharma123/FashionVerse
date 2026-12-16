@@ -7,6 +7,7 @@ import {
   bookings,
   conversationMembers,
   conversations,
+  coupons,
   ledgerEntries,
   messages,
   notifications,
@@ -47,10 +48,34 @@ monetizationRouter.get('/subscriptions/plans', async (_req, res) => {
   }
 });
 
+monetizationRouter.get('/coupons/validate', async (req, res) => {
+  try {
+    await ensureSeeded();
+    const code = String(req.query.code || '').trim().toUpperCase();
+    if (!code) {
+      res.status(400).json({ error: 'Enter a promo coupon code.' });
+      return;
+    }
+    const [coupon] = await db.select().from(coupons).where(eq(coupons.code, code)).limit(1);
+    if (!coupon || !coupon.isActive || coupon.usedCount >= coupon.maxUses) {
+      res.status(404).json({ error: 'Coupon code is invalid or expired.' });
+      return;
+    }
+    if (coupon.expiresAt && new Date(coupon.expiresAt) < new Date()) {
+      res.status(400).json({ error: 'This coupon has expired.' });
+      return;
+    }
+    res.json({ coupon });
+  } catch (err) {
+    console.error('Coupon validate error:', err);
+    res.status(500).json({ error: 'Failed to validate coupon.' });
+  }
+});
+
 monetizationRouter.post('/subscriptions/checkout', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.dbUser!;
-    const { planSlug, billingCycle } = req.body ?? {};
+    const { planSlug, billingCycle, couponCode } = req.body ?? {};
     const cycle = billingCycle === 'yearly' ? 'yearly' : 'monthly';
 
     const [plan] = await db
@@ -64,7 +89,28 @@ monetizationRouter.post('/subscriptions/checkout', requireAuth, async (req: Auth
       return;
     }
 
-    const amountInr = cycle === 'yearly' ? plan.yearlyPriceInr : plan.monthlyPriceInr;
+    const baseAmountInr = cycle === 'yearly' ? plan.yearlyPriceInr : plan.monthlyPriceInr;
+    let appliedCode = '';
+    let discountInr = 0;
+
+    if (typeof couponCode === 'string' && couponCode.trim() && baseAmountInr > 0) {
+      const cleanCode = couponCode.trim().toUpperCase();
+      const [coupon] = await db.select().from(coupons).where(eq(coupons.code, cleanCode)).limit(1);
+      if (coupon && coupon.isActive && coupon.usedCount < coupon.maxUses) {
+        appliedCode = coupon.code;
+        discountInr =
+          coupon.discountType === 'percent'
+            ? Math.round((baseAmountInr * coupon.discountValue) / 100)
+            : coupon.discountValue;
+        discountInr = Math.min(baseAmountInr, Math.max(0, discountInr));
+        await db
+          .update(coupons)
+          .set({ usedCount: sql`${coupons.usedCount} + 1` })
+          .where(eq(coupons.id, coupon.id));
+      }
+    }
+
+    const amountInr = Math.max(0, baseAmountInr - discountInr);
     const periodDays = cycle === 'yearly' ? 365 : 30;
     const periodEnd = new Date(Date.now() + periodDays * 24 * 60 * 60 * 1000);
 
@@ -74,6 +120,8 @@ monetizationRouter.post('/subscriptions/checkout', requireAuth, async (req: Auth
         userId: user.id,
         planId: plan.id,
         billingCycle: cycle,
+        couponCode: appliedCode,
+        discountInr,
         status: 'active',
         currentPeriodEnd: periodEnd,
       })
@@ -97,12 +145,12 @@ monetizationRouter.post('/subscriptions/checkout', requireAuth, async (req: Auth
         amountInr,
         referenceType: 'subscription',
         referenceId: String(sub.id),
-        description: `${plan.name} (${cycle}) Subscription`,
+        description: `${plan.name} (${cycle}) Subscription${appliedCode ? ` [${appliedCode}]` : ''}`,
         idempotencyKey: `sub_${sub.id}`,
       });
     }
 
-    res.status(201).json({ subscription: sub, plan });
+    res.status(201).json({ subscription: sub, plan, discountInr, finalAmountInr: amountInr });
   } catch (err) {
     console.error('Subscription checkout error:', err);
     res.status(500).json({ error: 'Failed to process subscription checkout.' });
@@ -303,6 +351,7 @@ monetizationRouter.get('/stylists', async (_req, res) => {
         hourlyRateInr: stylists.hourlyRateInr,
         ratingAvg: stylists.ratingAvg,
         reviewsCount: stylists.reviewsCount,
+        availabilitySlots: stylists.availabilitySlots,
         isVerified: stylists.isVerified,
       })
       .from(stylists)
@@ -319,6 +368,39 @@ monetizationRouter.get('/stylists', async (_req, res) => {
   } catch (err) {
     console.error('Stylists fetch error:', err);
     res.status(500).json({ error: 'Failed to load stylists.' });
+  }
+});
+
+monetizationRouter.put('/stylists/me/availability', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const slots = Array.isArray(req.body?.availabilitySlots)
+      ? req.body.availabilitySlots.map(String).filter(Boolean).slice(0, 12)
+      : [];
+    if (slots.length === 0) {
+      res.status(400).json({ error: 'Provide at least one availability slot.' });
+      return;
+    }
+
+    const [updated] = await db
+      .insert(stylists)
+      .values({
+        userId: user.id,
+        specialty: 'Personal Editorial Styling',
+        bio: user.bio || 'Independent fashion stylist on FashionVerse.',
+        hourlyRateInr: 2500,
+        availabilitySlots: slots,
+      })
+      .onConflictDoUpdate({
+        target: stylists.userId,
+        set: { availabilitySlots: slots },
+      })
+      .returning();
+
+    res.json({ stylist: updated });
+  } catch (err) {
+    console.error('Update stylist availability error:', err);
+    res.status(500).json({ error: 'Failed to update availability slots.' });
   }
 });
 

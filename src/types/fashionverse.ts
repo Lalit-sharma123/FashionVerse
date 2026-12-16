@@ -141,6 +141,29 @@ export interface CalendarEntry {
   outfitTitle: string | null;
 }
 
+export interface CommunityEvent {
+  id: number;
+  communityId: number;
+  creatorId: number;
+  title: string;
+  description: string;
+  eventDate: string;
+  location: string;
+  rsvpCount: number;
+  myRsvped?: boolean;
+}
+
+export interface CommunityJoinRequest {
+  id: number;
+  communityId: number;
+  userId: number;
+  username?: string;
+  displayName?: string;
+  message: string;
+  status: string;
+  createdAt: string;
+}
+
 export interface Community {
   id: number;
   slug: string;
@@ -149,8 +172,12 @@ export interface Community {
   category: string;
   rules?: string;
   isPrivate: boolean;
+  creatorId?: number | null;
   membersCount: number;
   isMember?: boolean;
+  hasPendingRequest?: boolean;
+  events?: CommunityEvent[];
+  pendingRequests?: CommunityJoinRequest[];
 }
 
 export interface FashionBattle {
@@ -252,4 +279,60 @@ export interface SubscriptionPlan {
   maxWardrobeItems: number;
   platformFeeDiscountPct: number;
   features: string[];
+}
+
+export interface SupportTicket {
+  id: number;
+  userId: number;
+  userName?: string;
+  userEmail?: string;
+  subject: string;
+  category: string;
+  priority: string;
+  message: string;
+  status: string;
+  adminReply: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdCampaign {
+  id: number;
+  advertiserUserId: number;
+  brandId: number | null;
+  brandName?: string;
+  title: string;
+  targetType: string;
+  targetId: number;
+  budgetInr: number;
+  dailyBudgetInr: number;
+  impressionsCount: number;
+  clicksCount: number;
+  status: string;
+  createdAt: string;
+}
+
+export interface AgencyClient {
+  id: number;
+  agencyUserId: number;
+  brandId: number;
+  brandName: string;
+  brandCategory: string;
+  brandVerified: boolean;
+  retainerInr: number;
+  status: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface CouponItem {
+  id: number;
+  code: string;
+  description: string;
+  discountType: string;
+  discountValue: number;
+  maxUses: number;
+  usedCount: number;
+  isActive: boolean;
+  expiresAt?: string | null;
 }

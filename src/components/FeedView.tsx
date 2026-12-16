@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
   Bookmark,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   Flag,
   Hash,
   Heart,
   MapPin,
+  Megaphone,
   MessageCircle,
   Plus,
   Repeat2,
@@ -14,6 +17,7 @@ import {
   Trash2,
   UserCheck,
   UserPlus,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { authFetch, optionalAuthFetch } from '../lib/firebase.ts';
@@ -76,6 +80,8 @@ export function FeedView({
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [announcement, setAnnouncement] = useState('');
+  const [carouselIdx, setCarouselIdx] = useState<Record<number, number>>({});
 
   // Composer modal
   const [composerOpen, setComposerOpen] = useState(false);
@@ -84,6 +90,7 @@ export function FeedView({
   const [newCategory, setNewCategory] = useState('Streetwear');
   const [newImageUrl, setNewImageUrl] = useState(PRESET_LOOK_IMAGES[0].url);
   const [newGalleryUrls, setNewGalleryUrls] = useState('');
+  const [newVideoUrl, setNewVideoUrl] = useState('');
   const [newHashtags, setNewHashtags] = useState('#EditorialEdit, #FashionVerse');
   const [newMentions, setNewMentions] = useState('');
   const [newLocation, setNewLocation] = useState('');
@@ -116,6 +123,7 @@ export function FeedView({
 
   // Report modal
   const [reportPost, setReportPost] = useState<FeedPost | null>(null);
+  const [reportCommentTarget, setReportCommentTarget] = useState<FeedCommentItem | null>(null);
   const [reportReason, setReportReason] = useState('');
 
   const loadFeed = async (append = false) => {
@@ -146,6 +154,7 @@ export function FeedView({
       setHasMore(Boolean(feedData.hasMore));
       setTrendingHashtags(feedData.trendingHashtags || []);
       setRecommendedCreators(feedData.recommendedCreators || []);
+      setAnnouncement(feedData.announcement || '');
       setProducts(prodData.products || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load fashion feed.');
@@ -304,6 +313,24 @@ export function FeedView({
     }
   };
 
+  const handleMuteAuthor = async (authorId: number, authorName: string) => {
+    if (!currentUser) {
+      onRequireSignIn();
+      return;
+    }
+    try {
+      const res = await authFetch(`/api/v1/users/${authorId}/mute`, { method: 'POST' });
+      const data = await res.json();
+      if (res.ok && data.muted) {
+        setPosts((prev) => prev.filter((p) => p.authorId !== authorId));
+        setRecommendedCreators((prev) => prev.filter((c) => c.id !== authorId));
+        setNotice(`Muted ${authorName}. You can manage muted accounts in Account → Privacy & Safety.`);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   const openEditModal = (post: FeedPost) => {
     setEditingPost(post);
     setEditTitle(post.title);
@@ -418,6 +445,7 @@ export function FeedView({
           category: newCategory,
           imageUrl: newImageUrl,
           mediaUrls,
+          videoUrl: newVideoUrl.trim(),
           hashtags,
           taggedCreatorUsernames,
           taggedProductIds: selectedProductIds,
@@ -437,6 +465,7 @@ export function FeedView({
       setNewTitle('');
       setNewCaption('');
       setNewGalleryUrls('');
+      setNewVideoUrl('');
       setNewMentions('');
       setNewLocation('');
       setNewScheduledAt('');
@@ -471,16 +500,18 @@ export function FeedView({
 
   const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser || !reportPost || !reportReason.trim()) return;
+    if (!currentUser || !reportReason.trim()) return;
+    if (!reportPost && !reportCommentTarget) return;
     await authFetch('/api/v1/reports', {
       method: 'POST',
       body: JSON.stringify({
-        targetType: 'post',
-        targetId: reportPost.id,
+        targetType: reportCommentTarget ? 'comment' : 'post',
+        targetId: reportCommentTarget ? reportCommentTarget.id : reportPost!.id,
         reason: reportReason,
       }),
     });
     setReportPost(null);
+    setReportCommentTarget(null);
     setReportReason('');
     setNotice('Report submitted to moderation staff.');
   };
@@ -498,6 +529,22 @@ export function FeedView({
 
   return (
     <div className="space-y-10">
+      {announcement && (
+        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg border border-violet-300 dark:border-violet-800 bg-violet-50/70 dark:bg-violet-950/30 text-xs text-violet-900 dark:text-violet-200">
+          <div className="flex items-center gap-2.5">
+            <Megaphone className="w-4 h-4 text-violet-700 dark:text-violet-400 shrink-0" />
+            <span>{announcement}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAnnouncement('')}
+            className="text-[11px] underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Editorial Hero Split */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch border-b border-[#E7E2DA] dark:border-zinc-800 pb-10">
         <div className="lg:col-span-6 flex flex-col justify-between py-2 space-y-6">
@@ -647,32 +694,75 @@ export function FeedView({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {posts.map((post) => {
                   const isOwner = currentUser?.id === post.authorId;
+                  const slides = [post.imageUrl, ...(post.mediaUrls || [])].filter(Boolean);
+                  const activeSlide = Math.min(
+                    carouselIdx[post.id] || 0,
+                    Math.max(0, slides.length - 1),
+                  );
                   return (
                     <article
                       key={post.id}
                       className="flex flex-col bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg overflow-hidden transition-transform duration-200 hover:-translate-y-0.5"
                     >
                       <div className="aspect-[3/4] w-full overflow-hidden bg-[#EFEAE2] dark:bg-zinc-900 relative">
-                        <MediaImage
-                          src={post.imageUrl}
-                          alt={post.title}
-                          className="w-full h-full object-cover object-top"
-                        />
-                          {post.status === 'draft' && (
-                            <span className="absolute top-3 left-3 px-2.5 py-1 text-[11px] font-medium bg-black/75 text-white rounded">
-                              Draft
-                            </span>
-                          )}
-                          {post.status === 'scheduled' && (
-                            <span className="absolute top-3 left-3 px-2.5 py-1 text-[11px] font-medium bg-violet-700/90 text-white rounded">
-                              Scheduled
-                            </span>
-                          )}
-                          {post.mediaUrls && post.mediaUrls.length > 0 && (
+                        {post.videoUrl ? (
+                          <video
+                            src={post.videoUrl}
+                            poster={post.imageUrl}
+                            controls
+                            playsInline
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <MediaImage
+                            src={slides[activeSlide] || post.imageUrl}
+                            alt={post.title}
+                            className="w-full h-full object-cover object-top"
+                          />
+                        )}
+                        {post.status === 'draft' && (
+                          <span className="absolute top-3 left-3 px-2.5 py-1 text-[11px] font-medium bg-black/75 text-white rounded">
+                            Draft
+                          </span>
+                        )}
+                        {post.status === 'scheduled' && (
+                          <span className="absolute top-3 left-3 px-2.5 py-1 text-[11px] font-medium bg-violet-700/90 text-white rounded">
+                            Scheduled
+                          </span>
+                        )}
+                        {!post.videoUrl && slides.length > 1 && (
+                          <>
                             <span className="absolute top-3 right-3 px-2 py-0.5 text-[10px] font-medium bg-black/70 text-white rounded">
-                              +{post.mediaUrls.length} gallery
+                              {activeSlide + 1} / {slides.length}
                             </span>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCarouselIdx((prev) => ({
+                                  ...prev,
+                                  [post.id]: (activeSlide - 1 + slides.length) % slides.length,
+                                }))
+                              }
+                              className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/60 text-white hover:bg-black/80"
+                              aria-label="Previous look slide"
+                            >
+                              <ChevronLeft className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCarouselIdx((prev) => ({
+                                  ...prev,
+                                  [post.id]: (activeSlide + 1) % slides.length,
+                                }))
+                              }
+                              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-black/60 text-white hover:bg-black/80"
+                              aria-label="Next look slide"
+                            >
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
                       </div>
 
                       <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
@@ -891,15 +981,32 @@ export function FeedView({
                               </button>
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={() => (currentUser ? setReportPost(post) : onRequireSignIn())}
-                              className="p-1 hover:text-red-600 transition-colors"
-                              aria-label="Report post"
-                              title="Report content"
-                            >
-                              <Flag className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="flex items-center gap-1">
+                              {!isOwner && currentUser && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMuteAuthor(post.authorId, post.authorDisplayName)}
+                                  className="p-1 hover:text-amber-600 transition-colors"
+                                  aria-label="Mute author"
+                                  title="Mute author from feed"
+                                >
+                                  <VolumeX className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!currentUser) return onRequireSignIn();
+                                  setReportCommentTarget(null);
+                                  setReportPost(post);
+                                }}
+                                className="p-1 hover:text-red-600 transition-colors"
+                                aria-label="Report post"
+                                title="Report content"
+                              >
+                                <Flag className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
 
                           {/* Style Reactions */}
@@ -1151,6 +1258,17 @@ export function FeedView({
                     className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium mb-1">Lookbook Video URL (Optional MP4 / Reel)</label>
+                <input
+                  type="url"
+                  value={newVideoUrl}
+                  onChange={(e) => setNewVideoUrl(e.target.value)}
+                  placeholder="https://example.com/runway-reel.mp4"
+                  className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
               </div>
 
               {products.length > 0 && (
@@ -1480,13 +1598,27 @@ export function FeedView({
                             @{c.authorUsername}
                           </span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setReplyToComment(c)}
-                          className="text-[11px] text-violet-700 dark:text-violet-400 hover:underline"
-                        >
-                          Reply
-                        </button>
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setReplyToComment(c)}
+                            className="text-[11px] text-violet-700 dark:text-violet-400 hover:underline"
+                          >
+                            Reply
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!currentUser) return onRequireSignIn();
+                              setReportPost(null);
+                              setReportCommentTarget(c);
+                            }}
+                            className="text-[11px] text-[#6E6963] hover:text-red-600"
+                            title="Report comment"
+                          >
+                            Report
+                          </button>
+                        </div>
                       </div>
                       <p className="text-sm">{c.content}</p>
 
@@ -1522,12 +1654,15 @@ export function FeedView({
       )}
 
       {/* Report Modal */}
-      {reportPost && (
+      {(reportPost || reportCommentTarget) && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-6 space-y-4">
             <h3 className="font-editorial text-xl font-semibold">Report Content</h3>
             <p className="text-xs text-[#6E6963] dark:text-zinc-400">
-              Reporting "{reportPost.title}". Moderation staff will review this submission.
+              {reportCommentTarget
+                ? `Reporting comment by @${reportCommentTarget.authorUsername}.`
+                : `Reporting "${reportPost?.title}".`}{' '}
+              Moderation staff will review this submission.
             </p>
             <form onSubmit={handleSubmitReport} className="space-y-4">
               <textarea
@@ -1535,13 +1670,16 @@ export function FeedView({
                 rows={3}
                 value={reportReason}
                 onChange={(e) => setReportReason(e.target.value)}
-                placeholder="Reason (e.g. undisclosed sponsorship, counterfeit product, spam)"
+                placeholder="Reason (e.g. undisclosed sponsorship, harassment, spam)"
                 className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
               />
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setReportPost(null)}
+                  onClick={() => {
+                    setReportPost(null);
+                    setReportCommentTarget(null);
+                  }}
                   className="px-4 py-2 text-xs border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
                 >
                   Cancel

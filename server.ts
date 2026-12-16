@@ -10,6 +10,8 @@ import { marketplaceRouter } from './src/routes/marketplaceRoutes.ts';
 import { monetizationRouter } from './src/routes/monetizationRoutes.ts';
 import { aiRouter } from './src/routes/aiRoutes.ts';
 import { adminRouter } from './src/routes/adminRoutes.ts';
+import { aiRateLimiter, writeRateLimiter } from './src/middleware/rateLimit.ts';
+import { fashionVerseOpenApiSpec } from './src/lib/openapi.ts';
 
 dotenv.config();
 
@@ -23,9 +25,21 @@ async function startServer() {
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-  // Health check
+  // Health check & API Documentation
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', service: 'fashionverse-api' });
+  });
+  app.get('/api/v1/docs', (_req, res) => {
+    res.json(fashionVerseOpenApiSpec);
+  });
+
+  // Apply sliding-window rate limits to write operations and AI routes
+  app.use('/api/v1', (req, res, next) => {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      writeRateLimiter(req, res, next);
+      return;
+    }
+    next();
   });
 
   // Modular REST API v1
@@ -35,7 +49,7 @@ async function startServer() {
   app.use('/api/v1', fashionRouter);
   app.use('/api/v1', marketplaceRouter);
   app.use('/api/v1', monetizationRouter);
-  app.use('/api/v1/ai', aiRouter);
+  app.use('/api/v1/ai', aiRateLimiter, aiRouter);
   app.use('/api/v1/admin', adminRouter);
 
   if (process.env.NODE_ENV !== 'production') {

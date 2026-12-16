@@ -7,6 +7,7 @@ import {
   Search,
   Sparkles,
   Star,
+  Tag,
   UserCheck,
   UserPlus,
   Users,
@@ -52,15 +53,25 @@ export function DiscoverView({
   const [brandFilter, setBrandFilter] = useState('');
   const [sortOrder, setSortOrder] = useState<'popular' | 'price-asc' | 'price-desc'>('popular');
   const [maxPriceInr, setMaxPriceInr] = useState<number>(0);
+  const [wishlistOnly, setWishlistOnly] = useState(false);
   const [compareProductIds, setCompareProductIds] = useState<number[]>([]);
   const [showCompareModal, setShowCompareModal] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('fv_recent_searches');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
   const [searchResults, setSearchResults] = useState<{
     posts: Array<{ id: number; title: string; category: string }>;
     products: Product[];
     creators: Array<{ id: number; displayName: string; username: string }>;
     brands: BrandItem[];
+    communities?: Array<{ id: number; name: string; category: string; membersCount: number }>;
   } | null>(null);
 
   // Product detail & reviews modal
@@ -124,15 +135,30 @@ export function DiscoverView({
     });
   };
 
-  const handleGlobalSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) {
+  const executeSearch = async (rawTerm: string) => {
+    const trimmed = rawTerm.trim();
+    if (!trimmed) {
       setSearchResults(null);
       return;
     }
-    const res = await fetch(`/api/v1/search?q=${encodeURIComponent(searchQuery)}`);
+    setSearchQuery(trimmed);
+    setRecentSearches((prev) => {
+      const next = [trimmed, ...prev.filter((t) => t.toLowerCase() !== trimmed.toLowerCase())].slice(0, 5);
+      try {
+        localStorage.setItem('fv_recent_searches', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+    const res = await fetch(`/api/v1/search?q=${encodeURIComponent(trimmed)}`);
     const data = await res.json();
     setSearchResults(data);
+  };
+
+  const handleGlobalSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeSearch(searchQuery);
   };
 
   const handleWishlist = async (productId: number) => {
@@ -293,6 +319,7 @@ export function DiscoverView({
 
   const filteredSortedProducts = products
     .filter((p) => (maxPriceInr > 0 ? p.priceInr <= maxPriceInr : true))
+    .filter((p) => (wishlistOnly ? Boolean(p.inWishlist) : true))
     .sort((a, b) => {
       if (sortOrder === 'price-asc') return a.priceInr - b.priceInr;
       if (sortOrder === 'price-desc') return b.priceInr - a.priceInr;
@@ -311,24 +338,51 @@ export function DiscoverView({
           </h2>
         </div>
 
-        <form onSubmit={handleGlobalSearch} className="flex items-center gap-2 w-full md:w-96">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#6E6963]" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search looks, products, creators, brands..."
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-[#141418]"
-            />
+        <div className="w-full md:w-96 space-y-2">
+          <form onSubmit={handleGlobalSearch} className="flex items-center gap-2 w-full">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#6E6963]" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search looks, products, creators, brands..."
+                className="w-full pl-9 pr-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-[#141418]"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-medium bg-violet-700 text-white rounded-md shrink-0"
+            >
+              Search
+            </button>
+          </form>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6E6963] dark:text-zinc-400">
+            <span>{recentSearches.length > 0 ? 'Recent:' : 'Trending:'}</span>
+            {(recentSearches.length > 0 ? recentSearches : ['Silk', 'Trench', 'Ethnic', 'Minimalist']).map(
+              (term) => (
+                <button
+                  key={term}
+                  type="button"
+                  onClick={() => executeSearch(term)}
+                  className="px-2 py-0.5 rounded bg-[#EFEAE2] dark:bg-zinc-900 hover:text-violet-700 dark:hover:text-violet-400"
+                >
+                  {term}
+                </button>
+              ),
+            )}
           </div>
-          <button
-            type="submit"
-            className="px-4 py-2 text-xs font-medium bg-violet-700 text-white rounded-md shrink-0"
-          >
-            Search
-          </button>
-        </form>
+        </div>
+      </div>
+
+      {/* Member Promo Coupon Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg border border-violet-300 dark:border-violet-800 bg-violet-50/70 dark:bg-violet-950/30 text-xs">
+        <div className="flex items-center gap-2">
+          <Tag className="w-4 h-4 text-violet-700 dark:text-violet-400 shrink-0" />
+          <span>
+            Creator &amp; Pro Membership Offer: Use code <strong className="font-mono">FASHION20</strong> for 20% off or <strong className="font-mono">ATELIER500</strong> for ₹500 off in Account → Plans &amp; Billing.
+          </span>
+        </div>
       </div>
 
       {searchResults && (
@@ -343,7 +397,7 @@ export function DiscoverView({
               Clear
             </button>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4 text-xs">
             <div>
               <p className="font-semibold mb-1">Products ({searchResults.products.length})</p>
               {searchResults.products.map((p) => (
@@ -355,6 +409,14 @@ export function DiscoverView({
                 >
                   {p.name} · ₹{p.priceInr.toLocaleString('en-IN')}
                 </button>
+              ))}
+            </div>
+            <div>
+              <p className="font-semibold mb-1">Looks ({searchResults.posts.length})</p>
+              {searchResults.posts.map((post) => (
+                <p key={post.id} className="text-[#57524C] dark:text-zinc-400 py-0.5">
+                  {post.title} · {post.category}
+                </p>
               ))}
             </div>
             <div>
@@ -375,6 +437,16 @@ export function DiscoverView({
               {searchResults.brands.map((b) => (
                 <p key={b.id} className="text-[#57524C] dark:text-zinc-400 py-0.5">
                   {b.name} · {b.category}
+                </p>
+              ))}
+            </div>
+            <div>
+              <p className="font-semibold mb-1">
+                Communities ({searchResults.communities?.length || 0})
+              </p>
+              {(searchResults.communities || []).map((comm) => (
+                <p key={comm.id} className="text-[#57524C] dark:text-zinc-400 py-0.5">
+                  {comm.name} · {comm.membersCount} members
                 </p>
               ))}
             </div>
@@ -473,6 +545,14 @@ export function DiscoverView({
                 <option value="price-asc">Price: Low to High</option>
                 <option value="price-desc">Price: High to Low</option>
               </select>
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#E7E2DA] dark:border-zinc-800 bg-white dark:bg-[#141418] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={wishlistOnly}
+                  onChange={(e) => setWishlistOnly(e.target.checked)}
+                />
+                <span>Wishlist Only</span>
+              </label>
             </div>
           </div>
 
@@ -1014,6 +1094,41 @@ export function DiscoverView({
                 )}
               </div>
             </div>
+
+            {(() => {
+              const similar = products
+                .filter((p) => p.id !== detailProduct.id && p.category === detailProduct.category)
+                .slice(0, 3);
+              const fallback = similar.length > 0 ? similar : products.filter((p) => p.id !== detailProduct.id).slice(0, 3);
+              if (fallback.length === 0) return null;
+              return (
+                <div className="pt-4 border-t border-[#E7E2DA] dark:border-zinc-800 space-y-3">
+                  <h4 className="font-editorial text-xl font-semibold">
+                    Similar Pieces in {detailProduct.category}
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {fallback.map((sp) => (
+                      <button
+                        key={sp.id}
+                        type="button"
+                        onClick={() => openProductDetail(sp)}
+                        className="text-left border border-[#EFEAE2] dark:border-zinc-800 rounded-md overflow-hidden hover:border-violet-700 transition-colors"
+                      >
+                        <div className="aspect-[4/3] bg-[#EFEAE2] dark:bg-zinc-900">
+                          <MediaImage src={sp.imageUrl} alt={sp.name} className="w-full h-full object-cover" />
+                        </div>
+                        <div className="p-2.5 text-xs space-y-0.5">
+                          <p className="font-semibold truncate">{sp.name}</p>
+                          <p className="font-mono text-[#6E6963] dark:text-zinc-400">
+                            ₹{sp.priceInr.toLocaleString('en-IN')}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

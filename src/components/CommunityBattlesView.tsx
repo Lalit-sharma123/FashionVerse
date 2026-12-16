@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Award, Flame, MessageSquare, Plus, Trophy, Users } from 'lucide-react';
+import { Award, Calendar, Check, Flame, MapPin, MessageSquare, Plus, Trophy, Users, X } from 'lucide-react';
 import { authFetch, optionalAuthFetch } from '../lib/firebase.ts';
 import type {
   Community,
@@ -65,6 +65,32 @@ export function CommunityBattlesView({
   const [discContent, setDiscContent] = useState('');
   const [discType, setDiscType] = useState<'discussion' | 'rate_my_outfit' | 'poll'>('discussion');
 
+  // Host community event
+  const [hostEventCommId, setHostEventCommId] = useState<number | null>(null);
+  const [evTitle, setEvTitle] = useState('');
+  const [evDesc, setEvDesc] = useState('');
+  const [evDate, setEvDate] = useState('');
+  const [evLocation, setEvLocation] = useState('');
+
+  // Launch Challenge & Battle (Verified Creator / Mod / Admin)
+  const [showLaunchChallenge, setShowLaunchChallenge] = useState(false);
+  const [chTitle, setChTitle] = useState('');
+  const [chDesc, setChDesc] = useState('');
+  const [chCat, setChCat] = useState('Sustainable');
+  const [chFreq, setChFreq] = useState<'daily' | 'weekly' | 'monthly'>('weekly');
+  const [chPoints, setChPoints] = useState('150');
+
+  const [showLaunchBattle, setShowLaunchBattle] = useState(false);
+  const [batTitle, setBatTitle] = useState('');
+  const [batTheme, setBatTheme] = useState('');
+
+  const canLaunchPrograms = Boolean(
+    currentUser &&
+      (currentUser.role === 'admin' ||
+        currentUser.role === 'moderator' ||
+        (currentUser.role === 'creator' && currentUser.isVerified)),
+  );
+
   const loadData = async () => {
     const [cRes, bRes, chRes] = await Promise.all([
       optionalAuthFetch('/api/v1/communities'),
@@ -90,21 +116,126 @@ export function CommunityBattlesView({
       onRequireSignIn();
       return;
     }
+    setError('');
     const res = await authFetch(`/api/v1/communities/${communityId}/join`, { method: 'POST' });
     const data = await res.json();
     if (res.ok) {
+      if (data.pending) {
+        setCommunities((prev) =>
+          prev.map((c) => (c.id === communityId ? { ...c, hasPendingRequest: true } : c)),
+        );
+        setNotice('Join request sent to community moderators.');
+        return;
+      }
       setCommunities((prev) =>
         prev.map((c) =>
           c.id === communityId
             ? {
                 ...c,
                 isMember: data.joined,
-                membersCount: c.membersCount + (data.joined ? 1 : -1),
+                hasPendingRequest: false,
+                membersCount: Math.max(0, c.membersCount + (data.joined ? 1 : -1)),
               }
             : c,
         ),
       );
     }
+  };
+
+  const handleDecideRequest = async (
+    communityId: number,
+    reqId: number,
+    decision: 'approved' | 'rejected',
+  ) => {
+    setError('');
+    const res = await authFetch(`/api/v1/communities/${communityId}/requests/${reqId}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setError(data.error || 'Could not process join request.');
+    setNotice(`Join request ${decision}.`);
+    await loadData();
+  };
+
+  const handleHostEvent = async (e: React.FormEvent, communityId: number) => {
+    e.preventDefault();
+    if (!currentUser) return onRequireSignIn();
+    setError('');
+    const res = await authFetch(`/api/v1/communities/${communityId}/events`, {
+      method: 'POST',
+      body: JSON.stringify({
+        title: evTitle,
+        description: evDesc,
+        eventDate: evDate,
+        location: evLocation || 'Online Showcase',
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setError(data.error || 'Could not host event.');
+    setHostEventCommId(null);
+    setEvTitle('');
+    setEvDesc('');
+    setEvDate('');
+    setEvLocation('');
+    setNotice(`Event "${data.event.title}" published.`);
+    await loadData();
+  };
+
+  const handleRsvpEvent = async (eventId: number) => {
+    if (!currentUser) return onRequireSignIn();
+    const res = await authFetch(`/api/v1/community-events/${eventId}/rsvp`, { method: 'POST' });
+    const data = await res.json();
+    if (res.ok) {
+      setCommunities((prev) =>
+        prev.map((c) => ({
+          ...c,
+          events: (c.events || []).map((ev) =>
+            ev.id === eventId ? { ...ev, myRsvped: data.rsvped, rsvpCount: data.rsvpCount } : ev,
+          ),
+        })),
+      );
+    }
+  };
+
+  const handleLaunchChallenge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) return onRequireSignIn();
+    setError('');
+    const res = await authFetch('/api/v1/challenges', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: chTitle,
+        description: chDesc,
+        category: chCat,
+        frequency: chFreq,
+        rewardPoints: Number(chPoints || 150),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setError(data.error || 'Could not launch challenge.');
+    setChTitle('');
+    setChDesc('');
+    setShowLaunchChallenge(false);
+    setNotice(`Launched challenge "${data.challenge.title}".`);
+    await loadData();
+  };
+
+  const handleLaunchBattle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) return onRequireSignIn();
+    setError('');
+    const res = await authFetch('/api/v1/battles', {
+      method: 'POST',
+      body: JSON.stringify({ title: batTitle, theme: batTheme }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setError(data.error || 'Could not launch battle.');
+    setBatTitle('');
+    setBatTheme('');
+    setShowLaunchBattle(false);
+    setNotice(`Style battle "${data.battle.title}" is now live for voting.`);
+    await loadData();
   };
 
   const handleJoinChallenge = async (challengeId: number) => {
@@ -249,14 +380,79 @@ export function CommunityBattlesView({
       {/* Fashion Challenges & Leaderboard */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-7 space-y-4">
-          <div>
-            <p className="text-xs uppercase tracking-widest text-[#6E6963] dark:text-zinc-400">
-              Daily &amp; Weekly Style Prompts
-            </p>
-            <h3 className="font-editorial text-2xl sm:text-3xl font-semibold mt-0.5">
-              Fashion Challenges
-            </h3>
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="text-xs uppercase tracking-widest text-[#6E6963] dark:text-zinc-400">
+                Daily &amp; Weekly Style Prompts
+              </p>
+              <h3 className="font-editorial text-2xl sm:text-3xl font-semibold mt-0.5">
+                Fashion Challenges
+              </h3>
+            </div>
+            {canLaunchPrograms && (
+              <button
+                type="button"
+                onClick={() => setShowLaunchChallenge((v) => !v)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-violet-700 text-white rounded-md"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {showLaunchChallenge ? 'Close' : 'Launch Challenge'}
+              </button>
+            )}
           </div>
+
+          {showLaunchChallenge && canLaunchPrograms && (
+            <form
+              onSubmit={handleLaunchChallenge}
+              className="p-4 bg-white dark:bg-[#141418] border border-violet-300 dark:border-violet-800 rounded-lg space-y-3 text-xs"
+            >
+              <input
+                type="text"
+                required
+                value={chTitle}
+                onChange={(e) => setChTitle(e.target.value)}
+                placeholder="Challenge Title (e.g. Zero-Waste Linen Edit)"
+                className="w-full px-3 py-2 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <textarea
+                rows={2}
+                required
+                value={chDesc}
+                onChange={(e) => setChDesc(e.target.value)}
+                placeholder="Challenge prompt and styling criteria..."
+                className="w-full px-3 py-2 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  value={chCat}
+                  onChange={(e) => setChCat(e.target.value)}
+                  placeholder="Category"
+                  className="px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+                <select
+                  value={chFreq}
+                  onChange={(e) => setChFreq(e.target.value as 'daily' | 'weekly' | 'monthly')}
+                  className="px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                >
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+                <input
+                  type="number"
+                  min={25}
+                  value={chPoints}
+                  onChange={(e) => setChPoints(e.target.value)}
+                  placeholder="Reward pts"
+                  className="px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+              </div>
+              <button type="submit" className="px-4 py-1.5 bg-violet-700 text-white font-medium rounded">
+                Publish Challenge
+              </button>
+            </form>
+          )}
           <div className="space-y-4">
             {challenges.map((ch) => (
               <div
@@ -349,14 +545,53 @@ export function CommunityBattlesView({
 
       {/* Fashion Battles */}
       <section className="space-y-5">
-        <div>
-          <p className="text-xs uppercase tracking-widest text-[#6E6963] dark:text-zinc-400">
-            Weekly Runway Face-Off
-          </p>
-          <h3 className="font-editorial text-2xl sm:text-3xl font-semibold mt-0.5">
-            Outfit vs. Outfit Battles
-          </h3>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-xs uppercase tracking-widest text-[#6E6963] dark:text-zinc-400">
+              Weekly Runway Face-Off
+            </p>
+            <h3 className="font-editorial text-2xl sm:text-3xl font-semibold mt-0.5">
+              Outfit vs. Outfit Battles
+            </h3>
+          </div>
+          {canLaunchPrograms && (
+            <button
+              type="button"
+              onClick={() => setShowLaunchBattle((v) => !v)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-violet-700 text-white rounded-md"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {showLaunchBattle ? 'Close' : 'Launch Style Battle'}
+            </button>
+          )}
         </div>
+
+        {showLaunchBattle && canLaunchPrograms && (
+          <form
+            onSubmit={handleLaunchBattle}
+            className="p-4 bg-white dark:bg-[#141418] border border-violet-300 dark:border-violet-800 rounded-lg grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs"
+          >
+            <input
+              type="text"
+              required
+              value={batTitle}
+              onChange={(e) => setBatTitle(e.target.value)}
+              placeholder="Battle Title (e.g. Velvet vs. Handloom Silk)"
+              className="px-3 py-2 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+            />
+            <input
+              type="text"
+              required
+              value={batTheme}
+              onChange={(e) => setBatTheme(e.target.value)}
+              placeholder="Theme (e.g. Festive Reception Tailoring)"
+              className="px-3 py-2 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+            />
+            <button type="submit" className="px-4 py-2 bg-violet-700 text-white font-medium rounded">
+              Start Battle
+            </button>
+          </form>
+        )}
 
         <div className="space-y-6">
           {battles.map((battle) => {
@@ -553,17 +788,155 @@ export function CommunityBattlesView({
                     Rules: {c.rules}
                   </p>
                 )}
-                <button
-                  type="button"
-                  onClick={() => handleJoin(c.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md border ${
-                    c.isMember
-                      ? 'border-[#D7D0C5] dark:border-zinc-700'
-                      : 'border-violet-700 bg-violet-700 text-white'
-                  }`}
-                >
-                  {c.isMember ? 'Joined' : 'Join Community'}
-                </button>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={Boolean(c.hasPendingRequest && !c.isMember)}
+                    onClick={() => handleJoin(c.id)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md border ${
+                      c.isMember
+                        ? 'border-[#D7D0C5] dark:border-zinc-700'
+                        : c.hasPendingRequest
+                          ? 'border-amber-400 text-amber-700 dark:text-amber-300 cursor-not-allowed'
+                          : 'border-violet-700 bg-violet-700 text-white'
+                    }`}
+                  >
+                    {c.isMember
+                      ? 'Joined'
+                      : c.hasPendingRequest
+                        ? 'Request Pending'
+                        : c.isPrivate
+                          ? 'Request Access'
+                          : 'Join Community'}
+                  </button>
+                  {currentUser && (c.isMember || c.creatorId === currentUser.id || currentUser.role === 'admin') && (
+                    <button
+                      type="button"
+                      onClick={() => setHostEventCommId(hostEventCommId === c.id ? null : c.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#D7D0C5] dark:border-zinc-700 rounded-md hover:bg-[#FAF8F5] dark:hover:bg-zinc-900"
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                      Host Event
+                    </button>
+                  )}
+                </div>
+
+                {hostEventCommId === c.id && (
+                  <form
+                    onSubmit={(e) => handleHostEvent(e, c.id)}
+                    className="p-3 rounded border border-violet-200 dark:border-violet-800 bg-[#FAF8F5] dark:bg-zinc-900 space-y-2 text-xs"
+                  >
+                    <input
+                      type="text"
+                      required
+                      value={evTitle}
+                      onChange={(e) => setEvTitle(e.target.value)}
+                      placeholder="Event Title (e.g. Weekend Capsule Swap)"
+                      className="w-full px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-[#141418]"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={evDesc}
+                      onChange={(e) => setEvDesc(e.target.value)}
+                      placeholder="Short agenda or meetup notes..."
+                      className="w-full px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-[#141418]"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={evDate}
+                        onChange={(e) => setEvDate(e.target.value)}
+                        placeholder="Date (e.g. Sun, 5 PM IST)"
+                        className="px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-[#141418]"
+                      />
+                      <input
+                        type="text"
+                        value={evLocation}
+                        onChange={(e) => setEvLocation(e.target.value)}
+                        placeholder="City or Live Stream"
+                        className="px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-[#141418]"
+                      />
+                    </div>
+                    <button type="submit" className="px-3 py-1 bg-violet-700 text-white rounded font-medium">
+                      Publish Event
+                    </button>
+                  </form>
+                )}
+
+                {/* Community Events & RSVPs */}
+                {c.events && c.events.length > 0 && (
+                  <div className="pt-2 border-t border-[#EFEAE2] dark:border-zinc-800 space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6963] dark:text-zinc-400">
+                      Upcoming Events
+                    </p>
+                    {c.events.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="p-2.5 rounded bg-[#FAF8F5] dark:bg-zinc-900 border border-[#EFEAE2] dark:border-zinc-800 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold truncate">{ev.title}</p>
+                          <p className="text-[11px] text-[#6E6963] dark:text-zinc-400 inline-flex items-center gap-1 flex-wrap">
+                            <span>{ev.eventDate}</span>
+                            <span>·</span>
+                            <MapPin className="w-3 h-3 inline" />
+                            <span>{ev.location}</span>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRsvpEvent(ev.id)}
+                          className={`px-2.5 py-1 rounded text-[11px] font-medium shrink-0 ${
+                            ev.myRsvped
+                              ? 'bg-emerald-700 text-white'
+                              : 'border border-violet-700 text-violet-700 dark:text-violet-400'
+                          }`}
+                        >
+                          {ev.myRsvped ? `Going (${ev.rsvpCount})` : `RSVP (${ev.rsvpCount})`}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Moderator Pending Join Requests */}
+                {c.pendingRequests && c.pendingRequests.length > 0 && (
+                  <div className="pt-2 border-t border-[#EFEAE2] dark:border-zinc-800 space-y-2">
+                    <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                      Pending Join Requests ({c.pendingRequests.length})
+                    </p>
+                    {c.pendingRequests.map((req) => (
+                      <div
+                        key={req.id}
+                        className="p-2 rounded border border-[#E7E2DA] dark:border-zinc-700 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="truncate">
+                          {req.displayName || 'Member'} (@{req.username})
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleDecideRequest(c.id, req.id, 'approved')}
+                            className="p-1 bg-emerald-700 text-white rounded"
+                            aria-label="Approve request"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDecideRequest(c.id, req.id, 'rejected')}
+                            className="p-1 border border-[#D7D0C5] dark:border-zinc-700 rounded"
+                            aria-label="Reject request"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>
