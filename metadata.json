@@ -1,0 +1,6 @@
+{
+  "name": "FashionVerse",
+  "description": "AI-powered fashion social network, digital wardrobe, creator marketplace, and fashion commerce platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

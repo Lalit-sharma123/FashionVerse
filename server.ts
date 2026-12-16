@@ -1,0 +1,63 @@
+import express from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
+import { createServer as createViteServer } from 'vite';
+import { authRouter } from './src/routes/authRoutes.ts';
+import { socialRouter } from './src/routes/socialRoutes.ts';
+import { fashionRouter } from './src/routes/fashionRoutes.ts';
+import { marketplaceRouter } from './src/routes/marketplaceRoutes.ts';
+import { monetizationRouter } from './src/routes/monetizationRoutes.ts';
+import { aiRouter } from './src/routes/aiRoutes.ts';
+import { adminRouter } from './src/routes/adminRoutes.ts';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+async function startServer() {
+  const app = express();
+  const port = Number(process.env.PORT || 3000);
+
+  app.use(express.json({ limit: '10mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+  // Health check
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok', service: 'fashionverse-api' });
+  });
+
+  // Modular REST API v1
+  app.use('/api/v1/auth', authRouter);
+  app.use('/api/v1', authRouter);
+  app.use('/api/v1', socialRouter);
+  app.use('/api/v1', fashionRouter);
+  app.use('/api/v1', marketplaceRouter);
+  app.use('/api/v1', monetizationRouter);
+  app.use('/api/v1/ai', aiRouter);
+  app.use('/api/v1/admin', adminRouter);
+
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`FashionVerse server running at http://0.0.0.0:${port}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Server failed to start:', err);
+  process.exit(1);
+});

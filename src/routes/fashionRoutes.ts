@@ -1,0 +1,585 @@
+import { Router } from 'express';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import {
+  battleVotes,
+  communities,
+  communityMembers,
+  communityPosts,
+  fashionBattles,
+  outfitCalendar,
+  outfits,
+  posts,
+  users,
+  wardrobeItems,
+} from '../db/schema.ts';
+import { optionalAuth, requireAuth, type AuthRequest } from '../middleware/auth.ts';
+import { ensureSeeded } from '../services/seedService.ts';
+
+export const fashionRouter = Router();
+
+// --- DIGITAL WARDROBE ---
+
+fashionRouter.get('/wardrobe', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const items = await db
+      .select()
+      .from(wardrobeItems)
+      .where(eq(wardrobeItems.userId, req.dbUser!.id))
+      .orderBy(desc(wardrobeItems.createdAt));
+    res.json({ items });
+  } catch (err) {
+    console.error('Wardrobe fetch failed:', err);
+    res.status(500).json({ error: 'Failed to load wardrobe.' });
+  }
+});
+
+fashionRouter.post('/wardrobe/items', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { name, category, brand, color, size, priceInr, imageUrl, tags } = req.body ?? {};
+    if (!name || !category) {
+      res.status(400).json({ error: 'Item name and category are required.' });
+      return;
+    }
+    const [created] = await db
+      .insert(wardrobeItems)
+      .values({
+        userId: req.dbUser!.id,
+        name: String(name).slice(0, 120),
+        category: String(category),
+        brand: String(brand || 'Personal Piece').slice(0, 80),
+        color: String(color || 'Neutral').slice(0, 40),
+        size: String(size || 'M').slice(0, 20),
+        priceInr: Number(priceInr || 0),
+        imageUrl: String(imageUrl || ''),
+        tags: Array.isArray(tags) ? tags.slice(0, 8) : [],
+      })
+      .returning();
+    res.status(201).json({ item: created });
+  } catch (err) {
+    console.error('Add wardrobe item error:', err);
+    res.status(500).json({ error: 'Failed to save wardrobe item.' });
+  }
+});
+
+fashionRouter.patch('/wardrobe/items/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const { isFavorite, incrementWear, isAvailable, category, color } = req.body ?? {};
+    const [existing] = await db
+      .select()
+      .from(wardrobeItems)
+      .where(and(eq(wardrobeItems.id, id), eq(wardrobeItems.userId, req.dbUser!.id)))
+      .limit(1);
+
+    if (!existing) {
+      res.status(404).json({ error: 'Wardrobe item not found.' });
+      return;
+    }
+
+    const [updated] = await db
+      .update(wardrobeItems)
+      .set({
+        isFavorite: typeof isFavorite === 'boolean' ? isFavorite : existing.isFavorite,
+        isAvailable: typeof isAvailable === 'boolean' ? isAvailable : existing.isAvailable,
+        wearCount: incrementWear ? existing.wearCount + 1 : existing.wearCount,
+        category: typeof category === 'string' ? category : existing.category,
+        color: typeof color === 'string' ? color : existing.color,
+      })
+      .where(eq(wardrobeItems.id, id))
+      .returning();
+
+    res.json({ item: updated });
+  } catch (err) {
+    console.error('Update wardrobe item error:', err);
+    res.status(500).json({ error: 'Failed to update wardrobe item.' });
+  }
+});
+
+fashionRouter.delete('/wardrobe/items/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    await db
+      .delete(wardrobeItems)
+      .where(and(eq(wardrobeItems.id, id), eq(wardrobeItems.userId, req.dbUser!.id)));
+    res.json({ deleted: true });
+  } catch (err) {
+    console.error('Delete wardrobe item error:', err);
+    res.status(500).json({ error: 'Failed to delete wardrobe item.' });
+  }
+});
+
+// --- OUTFIT CREATOR & PLANNER ---
+
+fashionRouter.get('/outfits', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const list = await db
+      .select()
+      .from(outfits)
+      .where(eq(outfits.userId, req.dbUser!.id))
+      .orderBy(desc(outfits.createdAt));
+    res.json({ outfits: list });
+  } catch (err) {
+    console.error('Outfits fetch error:', err);
+    res.status(500).json({ error: 'Failed to load saved outfits.' });
+  }
+});
+
+fashionRouter.post('/outfits', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { title, occasion, season, itemIds, notes, collageLayout, isPublished } = req.body ?? {};
+    if (!title) {
+      res.status(400).json({ error: 'Outfit title is required.' });
+      return;
+    }
+    const [created] = await db
+      .insert(outfits)
+      .values({
+        userId: req.dbUser!.id,
+        title: String(title).slice(0, 120),
+        occasion: String(occasion || 'Casual'),
+        season: String(season || 'All Season'),
+        itemIds: Array.isArray(itemIds) ? itemIds.map(Number) : [],
+        notes: String(notes || '').slice(0, 500),
+        collageLayout: Array.isArray(collageLayout) ? collageLayout : [],
+        isPublished: Boolean(isPublished),
+      })
+      .returning();
+
+    res.status(201).json({ outfit: created });
+  } catch (err) {
+    console.error('Save outfit error:', err);
+    res.status(500).json({ error: 'Failed to save outfit.' });
+  }
+});
+
+fashionRouter.get('/calendar', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const rows = await db
+      .select({
+        id: outfitCalendar.id,
+        plannedDate: outfitCalendar.plannedDate,
+        eventName: outfitCalendar.eventName,
+        weatherNote: outfitCalendar.weatherNote,
+        outfitId: outfitCalendar.outfitId,
+        outfitTitle: outfits.title,
+        outfitOccasion: outfits.occasion,
+      })
+      .from(outfitCalendar)
+      .leftJoin(outfits, eq(outfitCalendar.outfitId, outfits.id))
+      .where(eq(outfitCalendar.userId, req.dbUser!.id))
+      .orderBy(desc(outfitCalendar.plannedDate));
+
+    res.json({ entries: rows });
+  } catch (err) {
+    console.error('Calendar fetch error:', err);
+    res.status(500).json({ error: 'Failed to load outfit calendar.' });
+  }
+});
+
+fashionRouter.post('/calendar', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { outfitId, plannedDate, eventName, weatherNote } = req.body ?? {};
+    if (!plannedDate || !eventName) {
+      res.status(400).json({ error: 'Planned date and event name are required.' });
+      return;
+    }
+    const [created] = await db
+      .insert(outfitCalendar)
+      .values({
+        userId: req.dbUser!.id,
+        outfitId: outfitId ? Number(outfitId) : null,
+        plannedDate: String(plannedDate),
+        eventName: String(eventName).slice(0, 120),
+        weatherNote: String(weatherNote || '').slice(0, 120),
+      })
+      .returning();
+
+    res.status(201).json({ entry: created });
+  } catch (err) {
+    console.error('Calendar create error:', err);
+    res.status(500).json({ error: 'Failed to schedule outfit.' });
+  }
+});
+
+// --- COMMUNITIES & FASHION BATTLES ---
+
+fashionRouter.get('/communities', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const list = await db.select().from(communities).orderBy(desc(communities.membersCount));
+
+    let joinedIds = new Set<number>();
+    if (req.dbUser) {
+      const memberships = await db
+        .select({ communityId: communityMembers.communityId })
+        .from(communityMembers)
+        .where(eq(communityMembers.userId, req.dbUser.id));
+      joinedIds = new Set(memberships.map((m) => m.communityId));
+    }
+
+    const discussions = await db
+      .select({
+        id: communityPosts.id,
+        communityId: communityPosts.communityId,
+        title: communityPosts.title,
+        content: communityPosts.content,
+        postType: communityPosts.postType,
+        votesA: communityPosts.votesA,
+        votesB: communityPosts.votesB,
+        createdAt: communityPosts.createdAt,
+        authorName: users.displayName,
+        authorUsername: users.username,
+      })
+      .from(communityPosts)
+      .innerJoin(users, eq(communityPosts.authorId, users.id))
+      .orderBy(desc(communityPosts.createdAt))
+      .limit(30);
+
+    res.json({
+      communities: list.map((c) => ({ ...c, isMember: joinedIds.has(c.id) })),
+      discussions,
+    });
+  } catch (err) {
+    console.error('Communities fetch error:', err);
+    res.status(500).json({ error: 'Failed to load communities.' });
+  }
+});
+
+fashionRouter.post('/communities', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { name, description, category, isPrivate } = req.body ?? {};
+    if (!name || !description) {
+      res.status(400).json({ error: 'Community name and description are required.' });
+      return;
+    }
+    const slug = `${String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString().slice(-4)}`;
+    const [created] = await db
+      .insert(communities)
+      .values({
+        slug,
+        name: String(name).slice(0, 80),
+        description: String(description).slice(0, 300),
+        category: String(category || 'Streetwear'),
+        isPrivate: Boolean(isPrivate),
+        creatorId: req.dbUser!.id,
+        membersCount: 1,
+      })
+      .returning();
+
+    await db.insert(communityMembers).values({
+      communityId: created.id,
+      userId: req.dbUser!.id,
+      role: 'moderator',
+    });
+
+    res.status(201).json({ community: { ...created, isMember: true } });
+  } catch (err) {
+    console.error('Create community error:', err);
+    res.status(500).json({ error: 'Failed to create community.' });
+  }
+});
+
+fashionRouter.post('/communities/:id/join', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const communityId = Number(req.params.id);
+    const existing = await db
+      .select()
+      .from(communityMembers)
+      .where(
+        and(eq(communityMembers.communityId, communityId), eq(communityMembers.userId, req.dbUser!.id)),
+      )
+      .limit(1);
+
+    if (existing.length > 0) {
+      await db
+        .delete(communityMembers)
+        .where(
+          and(
+            eq(communityMembers.communityId, communityId),
+            eq(communityMembers.userId, req.dbUser!.id),
+          ),
+        );
+      await db
+        .update(communities)
+        .set({ membersCount: sql`GREATEST(0, ${communities.membersCount} - 1)` })
+        .where(eq(communities.id, communityId));
+      res.json({ joined: false });
+      return;
+    }
+
+    await db.insert(communityMembers).values({ communityId, userId: req.dbUser!.id });
+    await db
+      .update(communities)
+      .set({ membersCount: sql`${communities.membersCount} + 1` })
+      .where(eq(communities.id, communityId));
+    res.json({ joined: true });
+  } catch (err) {
+    console.error('Join community error:', err);
+    res.status(500).json({ error: 'Failed to update membership.' });
+  }
+});
+
+fashionRouter.post('/communities/:id/posts', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const communityId = Number(req.params.id);
+    const { title, content, postType } = req.body ?? {};
+    if (!title || !content) {
+      res.status(400).json({ error: 'Title and content are required.' });
+      return;
+    }
+    const [created] = await db
+      .insert(communityPosts)
+      .values({
+        communityId,
+        authorId: req.dbUser!.id,
+        title: String(title).slice(0, 140),
+        content: String(content).slice(0, 800),
+        postType: String(postType || 'discussion'),
+      })
+      .returning();
+
+    res.status(201).json({
+      discussion: {
+        ...created,
+        authorName: req.dbUser!.displayName,
+        authorUsername: req.dbUser!.username,
+      },
+    });
+  } catch (err) {
+    console.error('Create community post error:', err);
+    res.status(500).json({ error: 'Failed to publish community discussion.' });
+  }
+});
+
+fashionRouter.get('/battles', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const battles = await db.select().from(fashionBattles).orderBy(desc(fashionBattles.createdAt));
+    const allPosts = await db
+      .select({
+        id: posts.id,
+        title: posts.title,
+        imageUrl: posts.imageUrl,
+        category: posts.category,
+        authorDisplayName: users.displayName,
+        authorUsername: users.username,
+      })
+      .from(posts)
+      .innerJoin(users, eq(posts.authorId, users.id));
+
+    const postMap = new Map(allPosts.map((p) => [p.id, p]));
+    let myVotes = new Map<number, string>();
+    if (req.dbUser) {
+      const votes = await db
+        .select()
+        .from(battleVotes)
+        .where(eq(battleVotes.userId, req.dbUser.id));
+      myVotes = new Map(votes.map((v) => [v.battleId, v.choice]));
+    }
+
+    res.json({
+      battles: battles.map((b) => ({
+        ...b,
+        contenderA: postMap.get(b.contenderAPostId) ?? null,
+        contenderB: postMap.get(b.contenderBPostId) ?? null,
+        myVote: myVotes.get(b.id) ?? null,
+      })),
+    });
+  } catch (err) {
+    console.error('Battles fetch error:', err);
+    res.status(500).json({ error: 'Failed to load fashion battles.' });
+  }
+});
+
+fashionRouter.post('/battles/:id/vote', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const battleId = Number(req.params.id);
+    const choice = String(req.body?.choice || '');
+    if (choice !== 'A' && choice !== 'B') {
+      res.status(400).json({ error: 'Vote choice must be A or B.' });
+      return;
+    }
+
+    const existing = await db
+      .select()
+      .from(battleVotes)
+      .where(and(eq(battleVotes.battleId, battleId), eq(battleVotes.userId, req.dbUser!.id)))
+      .limit(1);
+
+    if (existing.length > 0) {
+      res.status(409).json({ error: 'You have already voted in this battle.' });
+      return;
+    }
+
+    await db.insert(battleVotes).values({ battleId, userId: req.dbUser!.id, choice });
+    const [updated] = await db
+      .update(fashionBattles)
+      .set(
+        choice === 'A'
+          ? { votesA: sql`${fashionBattles.votesA} + 1` }
+          : { votesB: sql`${fashionBattles.votesB} + 1` },
+      )
+      .where(eq(fashionBattles.id, battleId))
+      .returning();
+
+    await db
+      .update(users)
+      .set({ points: sql`${users.points} + 10` })
+      .where(eq(users.id, req.dbUser!.id));
+
+    res.json({ battle: updated, myVote: choice });
+  } catch (err) {
+    console.error('Battle vote error:', err);
+    res.status(500).json({ error: 'Failed to record vote.' });
+  }
+});
+
+// --- FASHION CHALLENGES & GAMIFICATION LEADERBOARD ---
+
+fashionRouter.get('/challenges', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const { fashionChallenges, challengeParticipants } = await import('../db/schema.ts');
+    const [allChallenges, allEntries, leaderboard] = await Promise.all([
+      db.select().from(fashionChallenges).orderBy(desc(fashionChallenges.createdAt)),
+      db.select().from(challengeParticipants),
+      db
+        .select({
+          id: users.id,
+          username: users.username,
+          displayName: users.displayName,
+          avatarUrl: users.avatarUrl,
+          role: users.role,
+          points: users.points,
+          streakDays: users.streakDays,
+        })
+        .from(users)
+        .orderBy(desc(users.points))
+        .limit(10),
+    ]);
+
+    const countMap = new Map<number, number>();
+    const joinedSet = new Set<number>();
+    for (const e of allEntries) {
+      countMap.set(e.challengeId, (countMap.get(e.challengeId) || 0) + 1);
+      if (req.dbUser && e.userId === req.dbUser.id) joinedSet.add(e.challengeId);
+    }
+
+    res.json({
+      challenges: allChallenges.map((c) => ({
+        ...c,
+        participantsCount: countMap.get(c.id) || 0,
+        hasJoined: joinedSet.has(c.id),
+      })),
+      leaderboard,
+    });
+  } catch (err) {
+    console.error('Challenges fetch error:', err);
+    res.status(500).json({ error: 'Failed to load fashion challenges.' });
+  }
+});
+
+fashionRouter.post('/challenges/:id/join', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const challengeId = Number(req.params.id);
+    const { fashionChallenges, challengeParticipants } = await import('../db/schema.ts');
+    const [challenge] = await db
+      .select()
+      .from(fashionChallenges)
+      .where(eq(fashionChallenges.id, challengeId))
+      .limit(1);
+
+    if (!challenge) {
+      res.status(404).json({ error: 'Challenge not found.' });
+      return;
+    }
+
+    const existing = await db
+      .select()
+      .from(challengeParticipants)
+      .where(
+        and(
+          eq(challengeParticipants.challengeId, challengeId),
+          eq(challengeParticipants.userId, req.dbUser!.id),
+        ),
+      )
+      .limit(1);
+
+    if (existing.length > 0) {
+      res.status(409).json({ error: 'You have already joined this challenge.' });
+      return;
+    }
+
+    const [entry] = await db
+      .insert(challengeParticipants)
+      .values({
+        challengeId,
+        userId: req.dbUser!.id,
+        entryNote: String(req.body?.entryNote || 'Joined challenge!').slice(0, 300),
+        score: 25,
+      })
+      .returning();
+
+    await db
+      .update(users)
+      .set({ points: sql`${users.points} + 25`, streakDays: sql`${users.streakDays} + 1` })
+      .where(eq(users.id, req.dbUser!.id));
+
+    res.status(201).json({ entry, pointsAwarded: 25 });
+  } catch (err) {
+    console.error('Join challenge error:', err);
+    res.status(500).json({ error: 'Failed to join challenge.' });
+  }
+});
+
+// --- RULE-BASED & WEIGHTED RECOMMENDATION ENGINE ---
+
+fashionRouter.get('/recommendations', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const { follows, products } = await import('../db/schema.ts');
+    const userInterests = new Set((req.dbUser?.fashionInterests || []).map((i) => i.toLowerCase()));
+
+    const [allUsers, allFollows, allProducts, allCommunities] = await Promise.all([
+      db.select().from(users).orderBy(desc(users.points)).limit(20),
+      db.select().from(follows),
+      db.select().from(products).orderBy(desc(products.clicksCount)).limit(10),
+      db.select().from(communities).orderBy(desc(communities.membersCount)).limit(6),
+    ]);
+
+    const myFollowing = new Set(
+      req.dbUser ? allFollows.filter((f) => f.followerId === req.dbUser!.id).map((f) => f.followingId) : [],
+    );
+
+    const recommendedUsers = allUsers
+      .filter((u) => !req.dbUser || u.id !== req.dbUser.id)
+      .map((u) => {
+        const overlap = (u.fashionInterests || []).filter((i) => userInterests.has(i.toLowerCase()));
+        return {
+          id: u.id,
+          username: u.username,
+          displayName: u.displayName,
+          avatarUrl: u.avatarUrl,
+          role: u.role,
+          isVerified: u.isVerified,
+          isFollowing: myFollowing.has(u.id),
+          reason:
+            overlap.length > 0
+              ? `Matches your interest in ${overlap[0]}`
+              : `Trending ${u.role} in ${u.location}`,
+        };
+      })
+      .slice(0, 4);
+
+    res.json({
+      recommendedUsers,
+      recommendedProducts: allProducts.slice(0, 4),
+      recommendedCommunities: allCommunities.slice(0, 3),
+    });
+  } catch (err) {
+    console.error('Recommendations error:', err);
+    res.status(500).json({ error: 'Failed to load recommendations.' });
+  }
+});
+

@@ -1,0 +1,942 @@
+import { useEffect, useState } from 'react';
+import {
+  Camera,
+  ExternalLink,
+  Heart,
+  Search,
+  Sparkles,
+  Star,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import { authFetch, optionalAuthFetch } from '../lib/firebase.ts';
+import type {
+  BrandItem,
+  CreatorDirectoryItem,
+  Product,
+  UserProfile,
+} from '../types/fashionverse.ts';
+import { MediaImage } from './MediaImage.tsx';
+
+interface DiscoverViewProps {
+  currentUser: UserProfile | null;
+  onRequireSignIn: () => void;
+  onSelectUsername: (username: string) => void;
+}
+
+interface ProductReviewItem {
+  id: number;
+  rating: number;
+  comment: string;
+  authorName: string;
+  authorUsername: string;
+  createdAt: string;
+}
+
+export function DiscoverView({
+  currentUser,
+  onRequireSignIn,
+  onSelectUsername,
+}: DiscoverViewProps) {
+  const [subTab, setSubTab] = useState<'products' | 'creators' | 'brands' | 'visual-search'>(
+    'products',
+  );
+  const [products, setProducts] = useState<Product[]>([]);
+  const [creators, setCreators] = useState<CreatorDirectoryItem[]>([]);
+  const [brands, setBrands] = useState<BrandItem[]>([]);
+  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [sortOrder, setSortOrder] = useState<'popular' | 'price-asc' | 'price-desc'>('popular');
+  const [maxPriceInr, setMaxPriceInr] = useState<number>(0);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<{
+    posts: Array<{ id: number; title: string; category: string }>;
+    products: Product[];
+    creators: Array<{ id: number; displayName: string; username: string }>;
+    brands: BrandItem[];
+  } | null>(null);
+
+  // Product detail & reviews modal
+  const [detailProduct, setDetailProduct] = useState<Product | null>(null);
+  const [detailReviews, setDetailReviews] = useState<ProductReviewItem[]>([]);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+
+  // Visual Search state
+  const [visualPrompt, setVisualPrompt] = useState('');
+  const [visualFileData, setVisualFileData] = useState<{ base64: string; mimeType: string } | null>(
+    null,
+  );
+  const [visualLoading, setVisualLoading] = useState(false);
+  const [visualResult, setVisualResult] = useState<{
+    analysis: { detectedAesthetic: string; dominantColors: string[]; matchReasoning: string };
+    matchedProducts: Product[];
+  } | null>(null);
+  const [visualError, setVisualError] = useState('');
+
+  // Creator filters
+  const [minFollowers, setMinFollowers] = useState(0);
+  const [nicheQuery, setNicheQuery] = useState('');
+  const [affiliateNotice, setAffiliateNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const loadData = async () => {
+    const [prodRes, creatorRes, brandRes] = await Promise.all([
+      optionalAuthFetch(`/api/v1/products?category=${encodeURIComponent(categoryFilter)}`),
+      optionalAuthFetch(
+        `/api/v1/creators?minFollowers=${minFollowers}&niche=${encodeURIComponent(nicheQuery)}`,
+      ),
+      optionalAuthFetch('/api/v1/brands'),
+    ]);
+    const [pData, cData, bData] = await Promise.all([
+      prodRes.json(),
+      creatorRes.json(),
+      brandRes.json(),
+    ]);
+    setProducts(pData.products || []);
+    setCreators(cData.creators || []);
+    setBrands(bData.brands || []);
+  };
+
+  useEffect(() => {
+    void loadData();
+  }, [categoryFilter, minFollowers, nicheQuery, currentUser?.id]);
+
+  const handleGlobalSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchQuery.trim()) {
+      setSearchResults(null);
+      return;
+    }
+    const res = await fetch(`/api/v1/search?q=${encodeURIComponent(searchQuery)}`);
+    const data = await res.json();
+    setSearchResults(data);
+  };
+
+  const handleWishlist = async (productId: number) => {
+    if (!currentUser) {
+      onRequireSignIn();
+      return;
+    }
+    const res = await authFetch(`/api/v1/products/${productId}/wishlist`, { method: 'POST' });
+    const data = await res.json();
+    if (res.ok) {
+      setProducts((prev) =>
+        prev.map((p) => (p.id === productId ? { ...p, inWishlist: data.inWishlist } : p)),
+      );
+    }
+  };
+
+  const handleMerchantClick = async (product: Product) => {
+    await fetch(`/api/v1/products/${product.id}/click`, { method: 'POST' });
+    setProducts((prev) =>
+      prev.map((p) => (p.id === product.id ? { ...p, clicksCount: p.clicksCount + 1 } : p)),
+    );
+  };
+
+  const openProductDetail = async (product: Product) => {
+    setDetailProduct(product);
+    const res = await optionalAuthFetch(`/api/v1/products/${product.id}`);
+    const data = await res.json();
+    if (res.ok) {
+      if (data.product) setDetailProduct({ ...product, ...data.product });
+      setDetailReviews(data.reviews || []);
+    }
+  };
+
+  const handleSubmitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) {
+      onRequireSignIn();
+      return;
+    }
+    if (!detailProduct || !reviewComment.trim()) return;
+    const res = await authFetch(`/api/v1/products/${detailProduct.id}/reviews`, {
+      method: 'POST',
+      body: JSON.stringify({ rating: reviewRating, comment: reviewComment }),
+    });
+    const data = await res.json();
+    if (res.ok && data.review) {
+      setDetailReviews((prev) => [data.review, ...prev]);
+      setReviewComment('');
+    }
+  };
+
+  const handleToggleFollowCreator = async (creatorUserId: number) => {
+    if (!currentUser) {
+      onRequireSignIn();
+      return;
+    }
+    const res = await authFetch(`/api/v1/users/${creatorUserId}/follow`, { method: 'POST' });
+    const data = await res.json();
+    if (res.ok) {
+      setCreators((prev) =>
+        prev.map((c) =>
+          c.userId === creatorUserId
+            ? {
+                ...c,
+                isFollowing: data.following,
+                followersCount: data.targetFollowersCount ?? c.followersCount,
+              }
+            : c,
+        ),
+      );
+    }
+  };
+
+  const handleToggleFollowBrand = async (brandId: number) => {
+    if (!currentUser) {
+      onRequireSignIn();
+      return;
+    }
+    const res = await authFetch(`/api/v1/brands/${brandId}/follow`, { method: 'POST' });
+    const data = await res.json();
+    if (res.ok) {
+      setBrands((prev) =>
+        prev.map((b) =>
+          b.id === brandId
+            ? {
+                ...b,
+                isFollowing: data.following,
+                followersCount: data.followersCount ?? b.followersCount,
+              }
+            : b,
+        ),
+      );
+    }
+  };
+
+  const handleCreateAffiliateLink = async (productId: number) => {
+    if (!currentUser) {
+      onRequireSignIn();
+      return;
+    }
+    const res = await authFetch('/api/v1/affiliates/links', {
+      method: 'POST',
+      body: JSON.stringify({ productId }),
+    });
+    const data = await res.json();
+    if (res.ok && data.link) {
+      setVisualError('');
+      setAffiliateNotice({
+        type: 'success',
+        message: `Affiliate tracking code generated: ${data.link.trackingCode}. View performance and simulate clicks in Marketplace → Creator Hub.`,
+      });
+    } else {
+      setAffiliateNotice({
+        type: 'error',
+        message: data.error || 'Could not generate affiliate link.',
+      });
+    }
+  };
+
+  const handleVisualFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const base64 = result.split(',')[1] || '';
+      setVisualFileData({ base64, mimeType: file.type || 'image/jpeg' });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRunVisualSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) {
+      onRequireSignIn();
+      return;
+    }
+    setVisualLoading(true);
+    setVisualError('');
+    try {
+      const res = await authFetch('/api/v1/ai/visual-search', {
+        method: 'POST',
+        body: JSON.stringify({
+          queryText: visualPrompt || 'Tailored neutral coat and structured leather bag',
+          base64Image: visualFileData?.base64,
+          mimeType: visualFileData?.mimeType,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Visual search failed.');
+      setVisualResult(data);
+    } catch (err) {
+      setVisualError(err instanceof Error ? err.message : 'Visual search failed.');
+    } finally {
+      setVisualLoading(false);
+    }
+  };
+
+  const filteredSortedProducts = products
+    .filter((p) => (maxPriceInr > 0 ? p.priceInr <= maxPriceInr : true))
+    .sort((a, b) => {
+      if (sortOrder === 'price-asc') return a.priceInr - b.priceInr;
+      if (sortOrder === 'price-desc') return b.priceInr - a.priceInr;
+      return b.clicksCount - a.clicksCount;
+    });
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E7E2DA] dark:border-zinc-800 pb-6">
+        <div>
+          <p className="text-xs uppercase tracking-widest text-[#6E6963] dark:text-zinc-400">
+            Marketplace Discovery
+          </p>
+          <h2 className="font-editorial text-3xl sm:text-4xl font-semibold mt-1">
+            Shop Curated Pieces &amp; Creators
+          </h2>
+        </div>
+
+        <form onSubmit={handleGlobalSearch} className="flex items-center gap-2 w-full md:w-96">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#6E6963]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search looks, products, creators, brands..."
+              className="w-full pl-9 pr-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-[#141418]"
+            />
+          </div>
+          <button
+            type="submit"
+            className="px-4 py-2 text-xs font-medium bg-violet-700 text-white rounded-md shrink-0"
+          >
+            Search
+          </button>
+        </form>
+      </div>
+
+      {searchResults && (
+        <div className="p-5 rounded-lg border border-[#E7E2DA] dark:border-zinc-800 bg-white dark:bg-[#141418] space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold">Search Results for "{searchQuery}"</h3>
+            <button
+              type="button"
+              onClick={() => setSearchResults(null)}
+              className="text-xs text-violet-700 dark:text-violet-400"
+            >
+              Clear
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div>
+              <p className="font-semibold mb-1">Products ({searchResults.products.length})</p>
+              {searchResults.products.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => openProductDetail(p)}
+                  className="block text-left text-[#57524C] dark:text-zinc-400 hover:text-violet-700 py-0.5"
+                >
+                  {p.name} · ₹{p.priceInr.toLocaleString('en-IN')}
+                </button>
+              ))}
+            </div>
+            <div>
+              <p className="font-semibold mb-1">Creators &amp; Users ({searchResults.creators.length})</p>
+              {searchResults.creators.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onSelectUsername(c.username)}
+                  className="block text-left text-violet-700 dark:text-violet-400 hover:underline py-0.5"
+                >
+                  {c.displayName} (@{c.username})
+                </button>
+              ))}
+            </div>
+            <div>
+              <p className="font-semibold mb-1">Brands ({searchResults.brands.length})</p>
+              {searchResults.brands.map((b) => (
+                <p key={b.id} className="text-[#57524C] dark:text-zinc-400 py-0.5">
+                  {b.name} · {b.category}
+                </p>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sub-navigation */}
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#EFEAE2] dark:bg-zinc-900 rounded-lg">
+        {(
+          [
+            { id: 'products', label: 'Product Catalog' },
+            { id: 'creators', label: 'Creator Directory' },
+            { id: 'brands', label: 'Fashion Houses' },
+            { id: 'visual-search', label: 'AI Visual Search' },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setSubTab(t.id)}
+            className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              subTab === t.id
+                ? 'bg-white dark:bg-zinc-800 text-[#141312] dark:text-white shadow-xs'
+                : 'text-[#6E6963] dark:text-zinc-400 hover:text-[#141312] dark:hover:text-white'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Products Grid */}
+      {subTab === 'products' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
+              {['All', 'Coats', 'Bags', 'Ethnic Wear', 'Jackets'].map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(cat)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md border ${
+                    categoryFilter === cat
+                      ? 'border-violet-700 bg-violet-700 text-white'
+                      : 'border-[#E7E2DA] dark:border-zinc-800 text-[#57524C] dark:text-zinc-400'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2 text-xs">
+              <select
+                value={maxPriceInr}
+                onChange={(e) => setMaxPriceInr(Number(e.target.value))}
+                className="px-3 py-1.5 rounded-md border border-[#E7E2DA] dark:border-zinc-800 bg-white dark:bg-[#141418]"
+              >
+                <option value={0}>Any Budget</option>
+                <option value={10000}>Under ₹10,000</option>
+                <option value={20000}>Under ₹20,000</option>
+              </select>
+              <select
+                value={sortOrder}
+                onChange={(e) => setSortOrder(e.target.value as typeof sortOrder)}
+                className="px-3 py-1.5 rounded-md border border-[#E7E2DA] dark:border-zinc-800 bg-white dark:bg-[#141418]"
+              >
+                <option value="popular">Sort: Popular</option>
+                <option value="price-asc">Price: Low to High</option>
+                <option value="price-desc">Price: High to Low</option>
+              </select>
+            </div>
+          </div>
+
+          {affiliateNotice && (
+            <div
+              className={`flex items-center justify-between gap-4 p-3 rounded-md border text-xs ${
+                affiliateNotice.type === 'success'
+                  ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                  : 'border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300'
+              }`}
+            >
+              <span>{affiliateNotice.message}</span>
+              <button
+                type="button"
+                onClick={() => setAffiliateNotice(null)}
+                className="font-medium underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+            {filteredSortedProducts.map((product) => (
+              <div
+                key={product.id}
+                className="flex flex-col bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg overflow-hidden"
+              >
+                <button
+                  type="button"
+                  onClick={() => openProductDetail(product)}
+                  className="aspect-[4/3] w-full overflow-hidden bg-[#EFEAE2] dark:bg-zinc-900 text-left"
+                >
+                  <MediaImage
+                    src={product.imageUrl}
+                    alt={product.name}
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+                <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-[#6E6963] dark:text-zinc-400">
+                      <span>
+                        {product.brandName} · {product.category}
+                      </span>
+                      <span className="tabular-nums">{product.clicksCount} clicks</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openProductDetail(product)}
+                      className="text-base font-semibold text-left hover:text-violet-700 dark:hover:text-violet-400"
+                    >
+                      {product.name}
+                    </button>
+                    <p className="text-xs text-[#57524C] dark:text-zinc-400 line-clamp-2">
+                      {product.description}
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 pt-3 border-t border-[#EFEAE2] dark:border-zinc-800">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-sm font-semibold tabular-nums">
+                        ₹{product.priceInr.toLocaleString('en-IN')}
+                        {product.discountPct > 0 ? ` (${product.discountPct}% off)` : ''}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openProductDetail(product)}
+                          className="px-2 py-1 text-[11px] border border-[#E7E2DA] dark:border-zinc-700 rounded hover:bg-[#FAF8F5] dark:hover:bg-zinc-900"
+                        >
+                          Reviews
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleWishlist(product.id)}
+                          className={`p-1.5 rounded-md border ${
+                            product.inWishlist
+                              ? 'border-violet-700 text-violet-700 dark:text-violet-400'
+                              : 'border-[#E7E2DA] dark:border-zinc-700 text-[#6E6963]'
+                          }`}
+                          aria-label="Save to wishlist"
+                        >
+                          <Heart className={`w-4 h-4 ${product.inWishlist ? 'fill-current' : ''}`} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleMerchantClick(product)}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-violet-700 hover:bg-violet-800 text-white rounded-md transition-colors"
+                      >
+                        Shop at Merchant
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCreateAffiliateLink(product.id)}
+                        className="px-3 py-2 text-xs font-medium border border-[#D7D0C5] dark:border-zinc-700 rounded-md hover:bg-[#FAF8F5] dark:hover:bg-zinc-900"
+                      >
+                        Affiliate Link
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Creators Directory */}
+      {subTab === 'creators' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
+            <div>
+              <label className="block text-xs font-medium mb-1">Filter by Niche</label>
+              <input
+                type="text"
+                value={nicheQuery}
+                onChange={(e) => setNicheQuery(e.target.value)}
+                placeholder="e.g. Streetwear, Couture..."
+                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-[#141418]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Minimum Audience Size</label>
+              <select
+                value={minFollowers}
+                onChange={(e) => setMinFollowers(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-[#141418]"
+              >
+                <option value={0}>Any Audience Size</option>
+                <option value={10000}>10,000+ Followers</option>
+                <option value={100000}>100,000+ Followers</option>
+                <option value={200000}>200,000+ Followers</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {creators.map((c) => {
+              const isSelf = currentUser?.id === c.userId;
+              return (
+                <div
+                  key={c.userId}
+                  className="p-6 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onSelectUsername(c.username)}
+                      className="flex items-start gap-4 text-left group min-w-0"
+                    >
+                      <div className="w-16 h-16 rounded-full overflow-hidden shrink-0 bg-[#EFEAE2] dark:bg-zinc-800">
+                        <MediaImage
+                          src={c.avatarUrl}
+                          alt={c.displayName}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs text-[#6E6963] dark:text-zinc-400">
+                          {c.niche} · {c.location}
+                        </p>
+                        <h3 className="font-editorial text-2xl font-semibold group-hover:text-violet-700 dark:group-hover:text-violet-400 truncate">
+                          {c.displayName}
+                          {c.isVerified ? ' · Verified' : ''}
+                        </h3>
+                        <p className="text-xs text-[#57524C] dark:text-zinc-400">
+                          @{c.username} · {c.followersCount ?? 0} followers · {c.followingCount ?? 0}{' '}
+                          following
+                        </p>
+                      </div>
+                    </button>
+
+                    {!isSelf && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFollowCreator(c.userId)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border shrink-0 transition-colors ${
+                          c.isFollowing
+                            ? 'border-[#D7D0C5] dark:border-zinc-700 text-[#57524C] dark:text-zinc-300'
+                            : 'border-violet-700 bg-violet-700 text-white'
+                        }`}
+                      >
+                        {c.isFollowing ? (
+                          <>
+                            <UserCheck className="w-3.5 h-3.5" />
+                            Following
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="w-3.5 h-3.5" />
+                            Follow
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  <p className="text-sm text-[#57524C] dark:text-zinc-300">
+                    {c.mediaKitSummary || c.bio}
+                  </p>
+
+                  <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#EFEAE2] dark:border-zinc-800 text-xs">
+                    <div className="grid grid-cols-3 gap-4 flex-1">
+                      <div>
+                        <p className="text-[#6E6963] dark:text-zinc-400">Audience</p>
+                        <p className="font-mono font-semibold tabular-nums mt-0.5">
+                          {c.audienceSize.toLocaleString('en-IN')}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[#6E6963] dark:text-zinc-400">Engagement</p>
+                        <p className="font-mono font-semibold tabular-nums mt-0.5">
+                          {c.engagementRatePct}%
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[#6E6963] dark:text-zinc-400">Base Rate</p>
+                        <p className="font-mono font-semibold tabular-nums mt-0.5">
+                          ₹{c.ratePerPostInr.toLocaleString('en-IN')}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onSelectUsername(c.username)}
+                      className="px-3 py-1.5 border border-[#D7D0C5] dark:border-zinc-700 rounded-md hover:bg-[#FAF8F5] dark:hover:bg-zinc-900 shrink-0"
+                    >
+                      View Profile
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Brands Directory */}
+      {subTab === 'brands' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {brands.map((brand) => (
+            <div
+              key={brand.id}
+              className="p-6 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
+            >
+              <div className="flex items-center justify-between text-xs text-[#6E6963] dark:text-zinc-400">
+                <span>
+                  {brand.category}
+                  {brand.isVerified ? ' · Verified House' : ''}
+                </span>
+                <span className="inline-flex items-center gap-1 tabular-nums">
+                  <Users className="w-3.5 h-3.5" />
+                  {brand.followersCount.toLocaleString('en-IN')} followers
+                </span>
+              </div>
+              <h3 className="font-editorial text-2xl font-semibold">{brand.name}</h3>
+              <p className="text-sm text-[#57524C] dark:text-zinc-300">{brand.description}</p>
+              <div className="pt-2 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => handleToggleFollowBrand(brand.id)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                    brand.isFollowing
+                      ? 'border-[#D7D0C5] dark:border-zinc-700 text-[#57524C] dark:text-zinc-300'
+                      : 'border-violet-700 bg-violet-700 text-white'
+                  }`}
+                >
+                  {brand.isFollowing ? 'Following House' : 'Follow House'}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* AI Visual Search */}
+      {subTab === 'visual-search' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <form
+            onSubmit={handleRunVisualSearch}
+            className="lg:col-span-5 p-6 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-4 self-start"
+          >
+            <div className="space-y-1">
+              <h3 className="font-editorial text-2xl font-semibold">AI Visual Fashion Search</h3>
+              <p className="text-xs text-[#6E6963] dark:text-zinc-400">
+                Upload an inspiration photo or describe a garment silhouette to match similar catalog pieces.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1">Upload Inspiration Image (Optional)</label>
+              <label className="flex items-center justify-center gap-2 px-4 py-6 border border-dashed border-[#D7D0C5] dark:border-zinc-700 rounded-md cursor-pointer hover:bg-[#FAF8F5] dark:hover:bg-zinc-900 text-xs">
+                <Camera className="w-4 h-4" />
+                <span>{visualFileData ? 'Image selected for visual matching' : 'Choose JPG or PNG lookbook photo'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleVisualFileChange}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium mb-1">Visual Description / Attributes</label>
+              <textarea
+                rows={3}
+                value={visualPrompt}
+                onChange={(e) => setVisualPrompt(e.target.value)}
+                placeholder="e.g. Oversized sand trench coat with structured black leather bag for studio wear"
+                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+            </div>
+
+            {visualError && (
+              <p className="text-xs text-red-600 dark:text-red-400">{visualError}</p>
+            )}
+
+            <button
+              type="submit"
+              disabled={visualLoading}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium bg-violet-700 hover:bg-violet-800 text-white rounded-md disabled:opacity-60"
+            >
+              <Sparkles className="w-4 h-4" />
+              {visualLoading ? 'Matching Aesthetics...' : 'Find Visually Similar Pieces (1 Credit)'}
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 space-y-6">
+            {visualResult ? (
+              <>
+                <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2">
+                  <p className="text-xs text-violet-700 dark:text-violet-400 font-medium">
+                    Detected Aesthetic: {visualResult.analysis.detectedAesthetic}
+                  </p>
+                  <p className="text-sm text-[#57524C] dark:text-zinc-300">
+                    {visualResult.analysis.matchReasoning}
+                  </p>
+                  <p className="text-xs text-[#6E6963] dark:text-zinc-400">
+                    Palette: {visualResult.analysis.dominantColors.join(' · ')}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                  {visualResult.matchedProducts.map((p) => (
+                    <div
+                      key={p.id}
+                      className="bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg overflow-hidden"
+                    >
+                      <div className="aspect-[4/3]">
+                        <MediaImage src={p.imageUrl} alt={p.name} className="w-full h-full object-cover" />
+                      </div>
+                      <div className="p-4 space-y-1">
+                        <p className="text-xs text-[#6E6963] dark:text-zinc-400">{p.category}</p>
+                        <h4 className="font-semibold text-sm">{p.name}</h4>
+                        <p className="font-mono text-xs tabular-nums">
+                          ₹{p.priceInr.toLocaleString('en-IN')}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="p-12 text-center border border-[#E7E2DA] dark:border-zinc-800 rounded-lg bg-white dark:bg-[#141418]">
+                <p className="font-editorial text-2xl mb-1">Upload or describe a look</p>
+                <p className="text-xs text-[#6E6963] dark:text-zinc-400">
+                  Gemini visual analysis matches silhouettes, fabrics, and palettes against verified brand catalogs.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Product Detail & Verified Reviews Modal */}
+      {detailProduct && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs text-[#6E6963] dark:text-zinc-400">
+                  {detailProduct.brandName} · {detailProduct.category}
+                </p>
+                <h3 className="font-editorial text-2xl font-semibold">{detailProduct.name}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailProduct(null)}
+                className="p-1.5 rounded-md hover:bg-[#EFEAE2] dark:hover:bg-zinc-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              <div className="aspect-[4/3] rounded-md overflow-hidden bg-[#EFEAE2] dark:bg-zinc-900">
+                <MediaImage
+                  src={detailProduct.imageUrl}
+                  alt={detailProduct.name}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <div className="space-y-3 text-xs">
+                <p className="text-sm text-[#57524C] dark:text-zinc-300">{detailProduct.description}</p>
+                <p className="font-mono text-lg font-semibold tabular-nums">
+                  ₹{detailProduct.priceInr.toLocaleString('en-IN')}
+                </p>
+                {detailProduct.colors && detailProduct.colors.length > 0 && (
+                  <p className="text-[#6E6963] dark:text-zinc-400">
+                    Colors: {detailProduct.colors.join(', ')}
+                  </p>
+                )}
+                {detailProduct.sizes && detailProduct.sizes.length > 0 && (
+                  <p className="text-[#6E6963] dark:text-zinc-400">
+                    Sizes: {detailProduct.sizes.join(', ')}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleMerchantClick(detailProduct)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium bg-violet-700 text-white rounded-md"
+                >
+                  Shop at Merchant
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Verified Reviews */}
+            <div className="pt-4 border-t border-[#E7E2DA] dark:border-zinc-800 space-y-4">
+              <h4 className="font-editorial text-xl font-semibold">
+                Customer Fit &amp; Quality Reviews ({detailReviews.length})
+              </h4>
+
+              <form onSubmit={handleSubmitReview} className="space-y-2.5">
+                <div className="flex items-center gap-2 text-xs">
+                  <span>Rating:</span>
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      onClick={() => setReviewRating(star)}
+                      className={star <= reviewRating ? 'text-amber-500' : 'text-zinc-400'}
+                    >
+                      <Star className={`w-4 h-4 ${star <= reviewRating ? 'fill-current' : ''}`} />
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder="Share sizing, fabric drape, and stitching notes..."
+                    className="flex-1 px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-medium bg-violet-700 text-white rounded-md"
+                  >
+                    Post Review
+                  </button>
+                </div>
+              </form>
+
+              <div className="space-y-2.5 max-h-52 overflow-y-auto">
+                {detailReviews.length === 0 ? (
+                  <p className="text-xs text-[#6E6963] dark:text-zinc-400">
+                    No customer reviews yet.
+                  </p>
+                ) : (
+                  detailReviews.map((r) => (
+                    <div
+                      key={r.id}
+                      className="p-3 rounded-md border border-[#EFEAE2] dark:border-zinc-800 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetailProduct(null);
+                            onSelectUsername(r.authorUsername);
+                          }}
+                          className="font-semibold hover:text-violet-700 dark:hover:text-violet-400"
+                        >
+                          {r.authorName} (@{r.authorUsername})
+                        </button>
+                        <span className="font-mono text-amber-600 dark:text-amber-400">
+                          {r.rating}/5 ★
+                        </span>
+                      </div>
+                      <p className="text-[#57524C] dark:text-zinc-300">{r.comment}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,2410 @@
+# MASTER PROJECT DEVELOPMENT PROMPT
+# FashionVerse — AI-Powered Fashion Social Network, Creator Marketplace & Fashion Commerce Platform
+
+## 1. PROJECT OVERVIEW
+
+Build a complete, production-ready, scalable and revenue-generating fashion social networking platform named **FashionVerse**.
+
+FashionVerse is an AI-powered fashion ecosystem that connects:
+
+1. Normal fashion enthusiasts.
+2. Fashion creators and influencers.
+3. Fashion brands and clothing businesses.
+4. Online fashion shoppers.
+5. Professional fashion stylists.
+6. Fashion marketing agencies.
+7. Advertisers and affiliate partners.
+8. Platform administrators and moderators.
+
+The platform should combine the best concepts of fashion social networking, visual discovery, creator monetization, influencer marketing, digital wardrobes, AI-powered personal styling and fashion e-commerce.
+
+The primary objective is to create a platform where users can publish outfits, discover fashion inspiration, follow creators, build digital wardrobes, receive AI styling recommendations, participate in fashion challenges, discover products and shop.
+
+Fashion creators should be able to monetize their content.
+
+Fashion brands should be able to discover influencers, launch campaigns, promote products, measure performance and generate sales.
+
+The platform owner should generate revenue through subscriptions, affiliate commissions, advertising, brand campaign fees, creator marketplace commissions, premium AI services and other monetization opportunities.
+
+IMPORTANT:
+This must be a complete application with functional backend APIs, database integration, authentication, authorization, real business logic, payment workflows, analytics, dashboards and responsive frontend interfaces.
+
+Do not build a static UI demonstration. All major features must be connected to actual backend functionality.
+
+---
+
+# 2. TECHNOLOGY STACK
+
+## Backend
+
+Use Python and FastAPI.
+
+Required technologies:
+
+- Python 3.12+
+- FastAPI
+- Pydantic v2
+- SQLAlchemy 2.0
+- Alembic
+- PostgreSQL
+- Redis
+- Celery for background tasks
+- WebSockets for real-time functionality
+- JWT authentication
+- OAuth2 authentication
+- Passlib or Argon2 password hashing
+- Pytest
+- OpenAPI documentation
+
+Use asynchronous programming wherever appropriate.
+
+Use dependency injection, service layers, repositories and modular routers.
+
+## Frontend
+
+Use:
+
+- Next.js
+- React
+- TypeScript
+- Tailwind CSS
+- shadcn/ui
+- React Query / TanStack Query
+- Zustand or another suitable state-management solution
+- React Hook Form
+- Zod
+- Recharts or ECharts
+- Socket.IO client or native WebSocket client
+
+Build reusable components and a modular frontend architecture.
+
+## Mobile
+
+Design the architecture to support Android and iOS through React Native with Expo.
+
+The backend must expose reusable APIs that can serve the web and mobile applications.
+
+Do not duplicate business logic between web and mobile.
+
+## Database
+
+Primary database:
+- PostgreSQL
+
+Additional infrastructure:
+- Redis for caching, sessions, rate limiting and queues.
+- Qdrant for fashion image embeddings and visual similarity search.
+- S3-compatible object storage for photos, videos and media.
+- CDN for image and video delivery.
+
+## AI and Machine Learning
+
+Use open-source models wherever practical.
+
+Recommended options:
+
+- FashionCLIP for fashion image embeddings.
+- CLIP for image similarity.
+- YOLO for clothing detection.
+- RMBG-2.0 for background removal.
+- Qwen2.5-VL or a compatible vision-language model for image understanding.
+- Qwen or Llama for AI fashion assistance.
+- IDM-VTON or CatVTON for virtual try-on research and integration.
+
+Use separate AI services so that the platform remains functional when an AI service is unavailable.
+
+Do not require paid AI APIs for the core application.
+
+---
+
+# 3. USER ROLES AND ROLE-BASED ACCESS CONTROL
+
+Implement a complete role and permission management system.
+
+Each account should have a primary account type and optional capabilities.
+
+### A. Normal User
+
+Permissions:
+- Create and manage profile.
+- Upload fashion content.
+- Follow creators.
+- Like, comment and share.
+- Save outfits.
+- Join communities.
+- Participate in challenges.
+- Use digital wardrobe.
+- Use AI stylist within usage limits.
+- Discover fashion products.
+- Purchase products through supported integrations.
+- Send messages.
+- Report content.
+- Subscribe to premium plans.
+
+### B. Fashion Creator
+
+Permissions:
+- All normal user features.
+- Creator profile.
+- Creator portfolio.
+- Creator analytics.
+- Brand collaboration applications.
+- Sponsored content.
+- Affiliate links.
+- Product tagging.
+- Commission tracking.
+- Creator earnings dashboard.
+- Payout requests.
+- Media kit generation.
+- Paid styling services.
+- Creator verification application.
+
+### C. Fashion Brand
+
+Permissions:
+- Brand business profile.
+- Brand verification.
+- Product catalog management.
+- Product image and video uploads.
+- Campaign creation.
+- Creator discovery.
+- Creator invitations.
+- Collaboration management.
+- Sponsored content management.
+- Product promotion.
+- Affiliate campaigns.
+- Campaign performance analytics.
+- Sales tracking.
+- Billing and invoices.
+- Brand subscription management.
+
+### D. Professional Stylist
+
+Permissions:
+- Professional profile.
+- Portfolio.
+- Styling packages.
+- Consultation scheduling.
+- Paid consultation management.
+- Customer communication.
+- Booking management.
+- Earnings dashboard.
+- Payout management.
+- Reviews and ratings.
+
+### E. Marketing Agency
+
+Permissions:
+- Agency profile.
+- Manage multiple brand clients.
+- Discover creators.
+- Create and manage campaigns.
+- Manage campaign budgets.
+- Review content.
+- Download analytics.
+- Manage campaign reports.
+- Team member permissions.
+
+### F. Administrator
+
+Permissions:
+- Complete platform management.
+- User management.
+- Creator verification.
+- Brand verification.
+- Role and permission management.
+- Content moderation.
+- Payment monitoring.
+- Subscription management.
+- Campaign monitoring.
+- Revenue analytics.
+- Reports and audit logs.
+- System configuration.
+
+### G. Moderator and Support Staff
+
+Permissions must be configurable.
+
+- Review reported content.
+- Review reported accounts.
+- Remove violating content.
+- Suspend accounts according to permission.
+- Handle disputes.
+- Manage support tickets.
+
+Implement RBAC with permission-based authorization, not just frontend role checks.
+
+Never trust a role supplied by the client.
+
+---
+
+# 4. AUTHENTICATION AND ACCOUNT MANAGEMENT
+
+Implement:
+
+- Email registration.
+- Email verification.
+- Phone number verification.
+- OTP login.
+- Google OAuth.
+- Secure login and logout.
+- JWT access tokens.
+- Refresh token rotation.
+- Password reset.
+- Password change.
+- Session management.
+- Device management.
+- Two-factor authentication.
+- Login history.
+- Suspicious login detection.
+- Account deactivation.
+- Account deletion.
+- Privacy settings.
+- Blocked users.
+- Private accounts.
+
+Support multiple profile types.
+
+Users should be able to apply for creator or stylist verification without losing their existing account.
+
+Build an onboarding workflow that collects:
+
+- Name.
+- Username.
+- Profile image.
+- Bio.
+- Gender preference, optional.
+- Fashion interests.
+- Preferred fashion categories.
+- Favorite brands.
+- Preferred colors.
+- Location at a broad, optional level.
+- Style preferences.
+- Account type.
+
+Use these preferences to personalize the experience.
+
+---
+
+# 5. COMPLETE USER PROFILE SYSTEM
+
+Create rich, customizable profiles.
+
+### Normal user profile
+
+Include:
+
+- Profile picture.
+- Cover image.
+- Name and username.
+- Bio.
+- Fashion interests.
+- Followers.
+- Following.
+- Total posts.
+- Saved collections.
+- Outfit posts.
+- Fashion badges.
+- Joined communities.
+- Personal wardrobe.
+- Favorite styles.
+- Profile privacy.
+
+### Creator profile
+
+Include everything in a normal profile plus:
+
+- Creator category.
+- Creator verification badge.
+- Total audience.
+- Engagement statistics.
+- Fashion niche.
+- Portfolio.
+- Brand collaborations.
+- Affiliate storefront.
+- Sponsored posts.
+- Media kit.
+- Creator rates.
+- Contact preferences.
+- Collaboration availability.
+- Earnings overview.
+
+### Brand profile
+
+Include:
+
+- Brand logo.
+- Cover image.
+- Brand name.
+- Business description.
+- Website.
+- Contact information.
+- Business verification.
+- Product catalog.
+- Collections.
+- Followers.
+- Sponsored campaigns.
+- Creator collaborations.
+- Reviews.
+- Campaign performance.
+
+### Stylist profile
+
+Include:
+
+- Professional introduction.
+- Styling specialization.
+- Experience.
+- Portfolio.
+- Service packages.
+- Pricing.
+- Availability.
+- Customer reviews.
+- Bookings.
+- Earnings.
+
+Implement profile customization, profile visibility controls and verified account workflows.
+
+---
+
+# 6. SOCIAL FASHION NETWORK
+
+Build a highly engaging fashion social network.
+
+### Fashion feed
+
+- Personalized For You feed.
+- Following feed.
+- Trending feed.
+- Latest posts.
+- Recommended creators.
+- Trending hashtags.
+- Fashion collections.
+- Infinite scrolling.
+- Pagination.
+- Video feed.
+- Image feed.
+- Sponsored feed content.
+
+### Post creation
+
+Users can:
+
+- Upload multiple images.
+- Upload fashion videos.
+- Write captions.
+- Add descriptions.
+- Add hashtags.
+- Tag brands.
+- Tag products.
+- Tag creators.
+- Add location optionally.
+- Add fashion categories.
+- Add outfit details.
+- Save drafts.
+- Schedule posts.
+- Edit posts.
+- Delete posts.
+- Publish public or private posts.
+
+### Engagement
+
+- Like and unlike.
+- Comment and reply.
+- Nested comments.
+- Share.
+- Repost with attribution.
+- Bookmark.
+- Save to collections.
+- Mention users.
+- Hashtag discovery.
+- Emoji reactions.
+- Report content.
+
+### Feed recommendation engine
+
+Develop a recommendation engine using:
+
+- Follow relationships.
+- User interests.
+- Saved outfits.
+- Likes.
+- Comments.
+- Shares.
+- Search history with appropriate consent.
+- Fashion categories.
+- Creator relevance.
+- Content freshness.
+- Content quality.
+- User feedback.
+
+Provide fair discovery opportunities for new creators.
+
+Avoid recommending harmful, spam or manipulated content.
+
+---
+
+# 7. DIGITAL WARDROBE
+
+Create a personal digital closet.
+
+Users should be able to upload their existing clothing items and manage them digitally.
+
+### Wardrobe categories
+
+- Shirts.
+- T-shirts.
+- Jeans.
+- Trousers.
+- Dresses.
+- Skirts.
+- Jackets.
+- Coats.
+- Shoes.
+- Bags.
+- Watches.
+- Accessories.
+- Ethnic wear.
+- Sportswear.
+- Other clothing.
+
+### Wardrobe functionality
+
+- Upload clothing images.
+- Add clothing details.
+- Add brand.
+- Add price.
+- Add purchase date.
+- Add color.
+- Add size.
+- Add category.
+- Add tags.
+- Create collections.
+- Search wardrobe.
+- Filter clothing.
+- Mark favorites.
+- Track usage.
+- Mark unavailable items.
+
+### AI wardrobe functionality
+
+- Automatic clothing classification.
+- Background removal.
+- Color detection.
+- Clothing attribute extraction.
+- Similar item detection.
+- Duplicate item detection.
+- Automatic categorization.
+- Matching clothing suggestions.
+- Outfit combination recommendations.
+
+Allow users to manually correct AI-generated information.
+
+---
+
+# 8. OUTFIT CREATOR AND EDITOR
+
+Build an interactive outfit creation studio.
+
+Features:
+
+- Drag-and-drop clothing items.
+- Create outfit combinations.
+- Add wardrobe items.
+- Add product images.
+- Remove image backgrounds.
+- Crop and resize images.
+- Create outfit collages.
+- Add text and stickers.
+- Add accessories.
+- Customize layout.
+- Save drafts.
+- Publish outfits.
+- Schedule outfits.
+- Create outfit collections.
+- Compare two outfit combinations.
+
+Advanced functionality:
+
+- AI outfit suggestions.
+- AI color matching.
+- Automatic collage creation.
+- Outfit description generation.
+- AI-generated background options.
+- Occasion-specific styling suggestions.
+
+---
+
+# 9. AI PERSONAL STYLIST
+
+Develop a separate AI-powered styling service.
+
+Users should be able to interact with an AI fashion assistant.
+
+### AI functionality
+
+1. Outfit recommendations.
+2. Color matching.
+3. Occasion-based styling.
+4. Wedding styling.
+5. Office outfit recommendations.
+6. College outfit recommendations.
+7. Casual outfit suggestions.
+8. Party styling.
+9. Seasonal recommendations.
+10. Weather-aware outfit suggestions.
+11. Wardrobe-based recommendations.
+12. Fashion trend suggestions.
+13. Clothing combination recommendations.
+14. Accessory suggestions.
+15. Shoe recommendations.
+16. Personal style analysis.
+17. Outfit improvement suggestions.
+18. Fashion Q&A chatbot.
+
+### AI outfit generator
+
+User inputs:
+
+- Occasion.
+- Preferred style.
+- Budget.
+- Available clothing.
+- Color preferences.
+- Weather.
+- Optional styling preferences.
+
+The AI should return:
+
+- Suggested outfit.
+- Matching colors.
+- Clothing combinations.
+- Footwear.
+- Accessories.
+- Styling tips.
+- Alternative looks.
+- Similar products where available.
+
+### AI outfit analysis
+
+Allow users to upload outfit photos.
+
+Analyze:
+
+- Clothing categories.
+- Main colors.
+- Pattern information.
+- Clothing combinations.
+- Accessories.
+- General style category.
+
+Provide constructive and inclusive suggestions.
+
+Do not make discriminatory judgments or infer sensitive personal attributes from photos.
+
+### AI implementation
+
+Build separate services for:
+
+- Image understanding.
+- Clothing detection.
+- Fashion embeddings.
+- Outfit recommendation.
+- LLM-powered conversation.
+- Product similarity search.
+
+Add rate limits, usage tracking, caching, model fallback and premium AI credit management.
+
+---
+
+# 10. FASHION COMMUNITY
+
+Build dedicated fashion communities.
+
+Features:
+
+- Public communities.
+- Private communities.
+- Create community.
+- Community moderators.
+- Community posts.
+- Discussion threads.
+- Community rules.
+- Membership requests.
+- Community challenges.
+- Community events.
+- Community leaderboards.
+
+Example communities:
+
+- Streetwear Community.
+- College Fashion.
+- Minimalist Fashion.
+- Ethnic Fashion.
+- Wedding Styling.
+- Luxury Fashion.
+- Affordable Fashion.
+- Men's Fashion.
+- Women's Fashion.
+- Sustainable Fashion.
+
+### Fashion feedback
+
+- Rate My Outfit.
+- Ask for styling advice.
+- Choose between two outfits.
+- Color combination voting.
+- Community polls.
+- Outfit feedback.
+- Fashion discussions.
+
+---
+
+# 11. FASHION BATTLES AND GAMIFICATION
+
+Make fashion engagement enjoyable.
+
+Features:
+
+- Outfit versus outfit battles.
+- Community voting.
+- Weekly styling competitions.
+- Daily outfit challenges.
+- Monthly fashion competitions.
+- Challenge leaderboards.
+- User achievement badges.
+- Creator achievement badges.
+- Points and levels.
+- Fashion streaks.
+- Rewards.
+- Competition history.
+
+Prevent vote manipulation through account checks, rate limiting and abuse detection.
+
+Never allow paid voting to secretly manipulate competition outcomes.
+
+---
+
+# 12. CREATOR MARKETPLACE
+
+This is a major business module.
+
+Build a complete marketplace connecting creators and brands.
+
+### Creator discovery
+
+Brands can filter creators by:
+
+- Follower count.
+- Engagement rate.
+- Fashion category.
+- Creator location.
+- Audience location where consent and reliable data exist.
+- Content quality.
+- Collaboration history.
+- Average campaign performance.
+- Creator availability.
+- Budget range.
+
+### Creator marketplace
+
+- Creator directory.
+- Creator search.
+- Creator profile.
+- Creator portfolio.
+- Creator media kit.
+- Creator rates.
+- Brand invitations.
+- Campaign applications.
+- Collaboration requests.
+- Negotiation.
+- Contract management.
+- Content submission.
+- Content approval.
+- Campaign completion.
+- Reviews and ratings.
+
+### Collaboration workflow
+
+1. Brand publishes campaign.
+2. Creators discover campaign.
+3. Creators apply.
+4. Brand reviews applications.
+5. Brand selects creators.
+6. Collaboration terms are agreed.
+7. Payment or funding is handled through an appropriate secure payment workflow.
+8. Creator publishes content.
+9. Brand approves deliverables.
+10. Campaign is completed.
+11. Creator receives payment according to the agreement.
+12. Platform deducts its service fee.
+
+Implement dispute management and cancellation policies.
+
+---
+
+# 13. BRAND MANAGEMENT DASHBOARD
+
+Create a dedicated brand portal.
+
+### Brand dashboard overview
+
+Display:
+
+- Total followers.
+- Product views.
+- Campaign count.
+- Active campaigns.
+- Creator collaborations.
+- Post engagement.
+- Product clicks.
+- Attributed sales.
+- Campaign spending.
+- Brand subscription.
+- Recent activity.
+
+### Brand features
+
+- Business registration.
+- Brand verification.
+- Business profile.
+- Product catalog.
+- Product variants.
+- Product inventory information.
+- Product images.
+- Product videos.
+- Product collections.
+- Product tagging.
+- Creator discovery.
+- Creator invitations.
+- Campaign creation.
+- Campaign budgets.
+- Sponsored posts.
+- Brand challenges.
+- Affiliate programs.
+- Campaign reports.
+- Billing.
+- Invoice management.
+
+### Campaign creation
+
+Campaign fields:
+
+- Campaign title.
+- Campaign description.
+- Campaign objective.
+- Fashion category.
+- Target audience.
+- Campaign location.
+- Campaign budget.
+- Creator requirements.
+- Minimum or maximum follower range.
+- Engagement requirements.
+- Deliverables.
+- Campaign start date.
+- Campaign end date.
+- Application deadline.
+- Product information.
+- Campaign terms.
+
+### Brand analytics
+
+Track:
+
+- Impressions.
+- Reach.
+- Likes.
+- Comments.
+- Shares.
+- Saves.
+- Engagement rate.
+- Product clicks.
+- Attributed orders.
+- Attributed revenue.
+- Campaign spending.
+- Cost per click.
+- Cost per attributed conversion.
+- Creator performance.
+
+Use clear attribution rules and distinguish platform-measured impressions from verified unique reach.
+
+---
+
+# 14. FASHION MARKETPLACE AND PRODUCT DISCOVERY
+
+Build a fashion product discovery module.
+
+### Product catalog
+
+- Product name.
+- Brand.
+- Description.
+- Category.
+- Price.
+- Discount.
+- Images.
+- Colors.
+- Sizes.
+- Product URL.
+- Availability.
+- Merchant information.
+
+### Product discovery
+
+- Search products.
+- Filter by price.
+- Filter by category.
+- Filter by color.
+- Filter by brand.
+- Discover similar products.
+- Save products.
+- Wishlist.
+- Product reviews.
+- Product recommendations.
+- Trending products.
+
+### Product tagging
+
+Creators can tag products in outfit posts.
+
+Users can:
+
+1. Open an outfit.
+2. Select a clothing item.
+3. View product details.
+4. Compare similar products.
+5. Open the merchant shopping link.
+6. Purchase from the merchant.
+
+Initially support external merchant links and affiliate tracking.
+
+Build native checkout only when the platform has a proper merchant and order-management arrangement.
+
+---
+
+# 15. AFFILIATE MARKETING SYSTEM
+
+Build a complete affiliate management module.
+
+### Affiliate features
+
+- Affiliate partner registration.
+- Merchant integration.
+- Product affiliate links.
+- Unique tracking IDs.
+- Creator affiliate links.
+- Product tagging.
+- Click tracking.
+- Conversion tracking.
+- Commission calculation.
+- Commission approval.
+- Refund adjustment.
+- Commission history.
+- Payout management.
+- Affiliate reports.
+
+### Revenue sharing
+
+Allow administrators to configure commission splits.
+
+Example:
+
+Merchant commission: ₹100
+
+Creator share: 70%
+
+Platform share: 30%
+
+Creator earns ₹70.
+
+Platform earns ₹30.
+
+Make these percentages configurable by merchant, campaign and agreement.
+
+Do not hardcode commission percentages.
+
+Only record confirmed and eligible transactions as approved affiliate earnings.
+
+---
+
+# 16. MONETIZATION AND REVENUE MANAGEMENT
+
+This is a critical module.
+
+Build a central monetization engine.
+
+The platform must support multiple revenue streams.
+
+### Revenue stream 1: Brand campaign fees
+
+Charge brands a configurable service fee for creator collaborations.
+
+### Revenue stream 2: Affiliate commissions
+
+Earn a share of eligible product referral commissions.
+
+### Revenue stream 3: User premium subscriptions
+
+Offer free, premium and pro user accounts.
+
+### Revenue stream 4: Brand subscriptions
+
+Offer monthly and yearly brand plans.
+
+### Revenue stream 5: Sponsored advertising
+
+Sell sponsored posts, promoted products, brand collections and campaign placements.
+
+### Revenue stream 6: Stylist commissions
+
+Deduct a platform fee from completed paid styling consultations.
+
+### Revenue stream 7: AI credits
+
+Sell additional AI styling, image analysis and virtual try-on credits.
+
+### Revenue stream 8: Creator marketplace fees
+
+Charge configurable transaction or service fees where applicable.
+
+### Revenue stream 9: Enterprise services
+
+Offer enterprise campaign management and analytics packages.
+
+### Subscription management
+
+Build:
+
+- Free plan.
+- Premium plan.
+- Pro plan.
+- Brand Starter plan.
+- Brand Growth plan.
+- Brand Enterprise plan.
+- Monthly billing.
+- Yearly billing.
+- Subscription upgrades.
+- Downgrades.
+- Renewals.
+- Cancellation.
+- Trial periods.
+- Coupons.
+- Promotional offers.
+- Payment history.
+- Invoices.
+- Subscription expiration handling.
+
+Plan limits must be configurable.
+
+Do not hardcode subscription prices or usage limits into application logic.
+
+---
+
+# 17. PAYMENT GATEWAY AND FINANCIAL MANAGEMENT
+
+For the Indian market, design payment integration using Razorpay or another supported payment provider.
+
+Implement:
+
+- Payment initiation.
+- Payment verification.
+- Webhook handling.
+- Subscription payments.
+- Campaign payments.
+- Stylist booking payments.
+- Refund processing.
+- Creator payout tracking.
+- Brand invoices.
+- Transaction history.
+- Payment failure handling.
+- Reconciliation.
+- Commission ledger.
+- Platform revenue ledger.
+
+Use signed webhook verification.
+
+Never trust payment success from a frontend response alone.
+
+### Creator wallet
+
+Creators should have:
+
+- Available earnings.
+- Pending earnings.
+- Approved commissions.
+- Withdrawable balance.
+- Payout requests.
+- Payout history.
+- Transaction statements.
+
+### Brand wallet or billing account
+
+Brands should have:
+
+- Campaign budget.
+- Available balance where legally and technically supported.
+- Pending payments.
+- Completed campaign charges.
+- Refunds.
+- Invoices.
+- Transaction history.
+
+Implement a proper double-entry financial ledger for financial movements.
+
+Do not allow direct editing of financial balances.
+
+Do not treat an internal wallet as a regulated stored-value product without obtaining the necessary legal and payment-provider approvals.
+
+---
+
+# 18. VIRTUAL TRY-ON
+
+Build an advanced virtual try-on module as a separate AI service.
+
+Features:
+
+- User-selected photo upload.
+- Product selection.
+- Clothing selection.
+- Virtual clothing preview.
+- Outfit comparison.
+- Different clothing styles.
+- Save generated results.
+- Share generated outfits.
+
+Use suitable open-source virtual try-on models where licensing permits.
+
+Implement:
+- Consent.
+- Image upload validation.
+- Image privacy controls.
+- Generation queues.
+- Usage limits.
+- Error handling.
+- Result storage.
+- Automatic expiry where appropriate.
+
+Do not promise perfect fit or accurate garment sizing from generated previews.
+
+---
+
+# 19. FASHION DISCOVERY AND VISUAL SEARCH
+
+Create a powerful Explore page.
+
+Features:
+
+- Trending outfits.
+- Trending creators.
+- Trending brands.
+- Trending hashtags.
+- Seasonal fashion.
+- Occasion-based fashion.
+- Regional fashion.
+- Color-based fashion.
+- Streetwear discovery.
+- Ethnic wear discovery.
+- Affordable fashion.
+- Luxury fashion.
+
+### AI visual search
+
+Users can upload a fashion inspiration image.
+
+The platform should:
+
+1. Process the image.
+2. Generate a fashion embedding.
+3. Search Qdrant.
+4. Find similar outfit images.
+5. Retrieve related clothing products.
+6. Display visually similar results.
+
+Build filters for categories, colors, brands and prices.
+
+---
+
+# 20. OUTFIT PLANNER AND CALENDAR
+
+Features:
+
+- Daily outfit planning.
+- Weekly outfit planning.
+- Monthly outfit calendar.
+- Wedding outfit planning.
+- Vacation wardrobe planning.
+- Office outfit planning.
+- Event reminders.
+- Outfit collections.
+- Weather-aware suggestions.
+- Wardrobe availability checks.
+- Planned outfit notifications.
+
+Users can save outfit combinations to specific dates.
+
+---
+
+# 21. MESSAGING AND REAL-TIME COMMUNICATION
+
+Implement real-time communication.
+
+Features:
+
+- One-to-one messaging.
+- Group messaging.
+- Text messages.
+- Image sharing.
+- Outfit sharing.
+- Product sharing.
+- Message requests.
+- Read receipts.
+- Typing indicators.
+- Online status.
+- Message notifications.
+- Block and report.
+- Creator-brand collaboration conversations.
+- Message search.
+
+Use WebSockets and Redis where appropriate.
+
+Implement rate limits, privacy checks and message moderation.
+
+---
+
+# 22. NOTIFICATIONS
+
+Implement in-app and push notifications.
+
+Notification types:
+
+- New follower.
+- Likes.
+- Comments.
+- Replies.
+- Mentions.
+- Messages.
+- Brand invitations.
+- Campaign updates.
+- Creator applications.
+- Collaboration approvals.
+- Payment updates.
+- Commission updates.
+- Payout updates.
+- Fashion challenges.
+- Subscription renewals.
+- Stylist booking reminders.
+- Product updates.
+
+Allow users to control notification preferences.
+
+Support email and mobile push notifications.
+
+---
+
+# 23. CREATOR ANALYTICS DASHBOARD
+
+Create a separate creator dashboard.
+
+Display:
+
+- Total followers.
+- Follower growth.
+- Post impressions.
+- Reach.
+- Engagement rate.
+- Likes.
+- Comments.
+- Shares.
+- Saves.
+- Profile visits.
+- Product clicks.
+- Attributed conversions.
+- Affiliate commissions.
+- Campaign earnings.
+- Pending payouts.
+- Completed collaborations.
+- Top-performing posts.
+- Audience trends.
+
+Allow creators to download reports and generate media kits.
+
+Clearly identify estimated metrics versus verified merchant conversions.
+
+---
+
+# 24. STYLIST BOOKING SYSTEM
+
+Build a complete service marketplace for professional fashion stylists.
+
+Features:
+
+- Stylist registration.
+- Stylist verification.
+- Service creation.
+- Pricing.
+- Booking calendar.
+- Availability.
+- Appointment scheduling.
+- Booking confirmation.
+- Payment.
+- Cancellation.
+- Refund rules.
+- Customer communication.
+- Customer reviews.
+- Completed service tracking.
+- Stylist commissions.
+- Payouts.
+
+Support both online consultations and in-person services where appropriate.
+
+---
+
+# 25. ADMIN DASHBOARD
+
+Build a comprehensive super-admin dashboard.
+
+### Admin overview
+
+Display:
+
+- Total users.
+- Daily active users.
+- Monthly active users.
+- New registrations.
+- Active creators.
+- Verified brands.
+- Active campaigns.
+- Total posts.
+- Total engagement.
+- Premium subscribers.
+- Total platform revenue.
+- Pending payouts.
+- Pending disputes.
+- Reported content.
+- AI service usage.
+- System health.
+
+### User management
+
+- View users.
+- Search users.
+- Filter users.
+- Verify accounts.
+- Change permitted roles.
+- Suspend accounts.
+- Ban accounts.
+- Restore accounts.
+- Review account activity.
+- View reports.
+- Manage account disputes.
+
+### Content moderation
+
+- Review posts.
+- Review comments.
+- Review videos.
+- Review reported content.
+- Remove content.
+- Restrict accounts.
+- Handle copyright complaints.
+- Manage prohibited content.
+- Review suspicious activity.
+
+### Brand management
+
+- Verify brands.
+- Review business documents.
+- Manage brand accounts.
+- Review campaigns.
+- Manage subscriptions.
+- Monitor campaign disputes.
+
+### Creator management
+
+- Verify creators.
+- Review creator applications.
+- Manage creator categories.
+- Review campaign history.
+- Manage creator disputes.
+
+### Revenue management
+
+- Total revenue.
+- Revenue by source.
+- Monthly revenue.
+- Campaign commissions.
+- Affiliate commissions.
+- Subscription revenue.
+- Advertising revenue.
+- Refunds.
+- Payment failures.
+- Pending payouts.
+- Financial reconciliation.
+
+### Platform configuration
+
+Administrators can configure:
+
+- Subscription plans.
+- Commission rates.
+- Campaign service fees.
+- Affiliate splits.
+- AI credit pricing.
+- Usage limits.
+- Advertising placements.
+- Featured categories.
+- Fashion challenges.
+- Platform announcements.
+
+All sensitive admin operations must be permission-protected and audited.
+
+---
+
+# 26. MODERATION, SECURITY AND TRUST
+
+Implement security and community safety from the beginning.
+
+Features:
+
+- User reporting.
+- Post reporting.
+- Comment reporting.
+- Blocking.
+- Muting.
+- Spam detection.
+- Fake account detection.
+- Bot activity detection.
+- Rate limiting.
+- Content moderation.
+- Image moderation.
+- Text moderation.
+- Copyright complaints.
+- Impersonation reports.
+- Suspicious transaction detection.
+- Campaign fraud detection.
+- Affiliate click fraud detection.
+- Audit logs.
+- Admin action history.
+
+### Security requirements
+
+- Secure password hashing.
+- JWT refresh token rotation.
+- RBAC and permission checks.
+- Input validation.
+- SQL injection prevention.
+- XSS protection.
+- CSRF protection where applicable.
+- Secure CORS configuration.
+- API rate limiting.
+- Upload validation.
+- File size limits.
+- Secure secret management.
+- Signed payment webhooks.
+- HTTPS.
+- Database backups.
+- Encryption of sensitive information.
+- Privacy and account deletion workflows.
+
+Follow applicable Indian data protection and consumer protection requirements.
+
+---
+
+# 27. DATABASE DESIGN
+
+Create a normalized PostgreSQL schema.
+
+Design tables for all modules.
+
+At minimum, include:
+
+### Identity
+
+- users
+- user_profiles
+- user_preferences
+- user_roles
+- roles
+- permissions
+- role_permissions
+- user_sessions
+- refresh_tokens
+- user_verifications
+- user_privacy_settings
+- blocked_users
+
+### Social network
+
+- posts
+- post_media
+- comments
+- comment_reactions
+- likes
+- follows
+- bookmarks
+- collections
+- collection_items
+- hashtags
+- post_hashtags
+- mentions
+- shares
+
+### Fashion
+
+- wardrobe_items
+- wardrobe_categories
+- outfits
+- outfit_items
+- outfit_collections
+- outfit_calendar
+- outfit_ratings
+- fashion_challenges
+- challenge_participants
+- fashion_battles
+- battle_votes
+
+### Community
+
+- communities
+- community_members
+- community_posts
+- community_rules
+- community_moderators
+
+### Creator marketplace
+
+- creator_profiles
+- creator_portfolios
+- creator_rates
+- creator_media_kits
+- brand_profiles
+- brand_verifications
+- brand_products
+- campaigns
+- campaign_applications
+- campaign_invitations
+- collaborations
+- collaboration_deliverables
+- collaboration_contracts
+
+### Commerce
+
+- products
+- merchants
+- product_variants
+- product_clicks
+- affiliate_programs
+- affiliate_links
+- affiliate_conversions
+- affiliate_commissions
+- wishlists
+- product_reviews
+
+### Monetization
+
+- subscription_plans
+- subscriptions
+- subscription_invoices
+- payments
+- refunds
+- financial_transactions
+- ledger_accounts
+- ledger_entries
+- commission_rules
+- creator_earnings
+- payout_requests
+- advertisements
+- ad_campaigns
+- sponsored_posts
+
+### Services
+
+- stylists
+- styling_services
+- stylist_availability
+- bookings
+- booking_reviews
+
+### Communication
+
+- conversations
+- conversation_members
+- messages
+- message_attachments
+- notifications
+- notification_preferences
+
+### Administration
+
+- reports
+- moderation_actions
+- support_tickets
+- disputes
+- audit_logs
+- platform_settings
+
+### AI
+
+- ai_requests
+- ai_usage
+- ai_credits
+- ai_generated_outfits
+- image_embeddings
+- recommendation_events
+
+Add:
+
+- Proper foreign keys.
+- Unique constraints.
+- Indexes.
+- Database migrations.
+- Created and updated timestamps.
+- Soft deletion where appropriate.
+- Transaction-safe financial operations.
+- Tenant ownership checks for brand and agency data.
+
+Use appropriate JSONB fields only where flexible structured data is genuinely necessary.
+
+Do not put the entire application into one database table or one model.
+
+---
+
+# 28. FASTAPI BACKEND ARCHITECTURE
+
+Use a clean, modular and scalable FastAPI structure.
+
+Suggested architecture:
+
+fashionverse/
+│
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   │   └── v1/
+│   │   │       ├── auth/
+│   │   │       ├── users/
+│   │   │       ├── profiles/
+│   │   │       ├── posts/
+│   │   │       ├── feed/
+│   │   │       ├── comments/
+│   │   │       ├── follows/
+│   │   │       ├── wardrobe/
+│   │   │       ├── outfits/
+│   │   │       ├── ai_stylist/
+│   │   │       ├── communities/
+│   │   │       ├── challenges/
+│   │   │       ├── creators/
+│   │   │       ├── brands/
+│   │   │       ├── campaigns/
+│   │   │       ├── products/
+│   │   │       ├── marketplace/
+│   │   │       ├── affiliates/
+│   │   │       ├── subscriptions/
+│   │   │       ├── payments/
+│   │   │       ├── earnings/
+│   │   │       ├── payouts/
+│   │   │       ├── advertisements/
+│   │   │       ├── bookings/
+│   │   │       ├── messages/
+│   │   │       ├── notifications/
+│   │   │       ├── analytics/
+│   │   │       ├── moderation/
+│   │   │       └── admin/
+│   │   │
+│   │   ├── core/
+│   │   │   ├── config.py
+│   │   │   ├── security.py
+│   │   │   ├── permissions.py
+│   │   │   ├── logging.py
+│   │   │   └── exceptions.py
+│   │   │
+│   │   ├── db/
+│   │   │   ├── session.py
+│   │   │   ├── base.py
+│   │   │   └── models/
+│   │   │
+│   │   ├── schemas/
+│   │   ├── repositories/
+│   │   ├── services/
+│   │   ├── helpers/
+│   │   ├── middleware/
+│   │   ├── tasks/
+│   │   ├── integrations/
+│   │   ├── ai/
+│   │   └── main.py
+│   │
+│   ├── migrations/
+│   ├── tests/
+│   ├── uploads/
+│   ├── pyproject.toml
+│   ├── Dockerfile
+│   └── .env.example
+│
+├── frontend/
+│   ├── src/
+│   │   ├── app/
+│   │   ├── components/
+│   │   ├── features/
+│   │   ├── hooks/
+│   │   ├── services/
+│   │   ├── store/
+│   │   ├── types/
+│   │   ├── utils/
+│   │   └── styles/
+│   ├── public/
+│   ├── package.json
+│   └── .env.example
+│
+├── mobile/
+│   ├── app/
+│   ├── components/
+│   ├── features/
+│   ├── services/
+│   └── package.json
+│
+├── infrastructure/
+│   ├── docker/
+│   ├── nginx/
+│   ├── monitoring/
+│   └── deployment/
+│
+├── docker-compose.yml
+├── README.md
+└── .gitignore
+
+Use modular routers, schemas, services and repositories.
+
+Each module must have its own responsibilities.
+
+Do not put business logic directly inside API route handlers.
+
+Use shared dependencies for database sessions, authentication and permissions.
+
+---
+
+# 29. API DEVELOPMENT
+
+Build RESTful APIs under:
+
+/api/v1/
+
+Create APIs for every module.
+
+Examples:
+
+Authentication:
+- POST /auth/register
+- POST /auth/login
+- POST /auth/refresh
+- POST /auth/logout
+- POST /auth/verify-email
+- POST /auth/forgot-password
+
+Profiles:
+- GET /profiles/{username}
+- PUT /profiles/me
+- GET /profiles/me/analytics
+
+Social:
+- POST /posts
+- GET /posts/{post_id}
+- PUT /posts/{post_id}
+- DELETE /posts/{post_id}
+- GET /feed/for-you
+- GET /feed/following
+- POST /posts/{post_id}/like
+- POST /posts/{post_id}/comments
+- POST /users/{user_id}/follow
+
+Wardrobe:
+- POST /wardrobe/items
+- GET /wardrobe
+- PUT /wardrobe/items/{item_id}
+- DELETE /wardrobe/items/{item_id}
+
+AI:
+- POST /ai/stylist/chat
+- POST /ai/outfits/generate
+- POST /ai/outfits/analyze
+- POST /ai/visual-search
+
+Creator marketplace:
+- GET /creators/discover
+- POST /campaigns
+- POST /campaigns/{campaign_id}/apply
+- POST /campaigns/{campaign_id}/invite
+- POST /collaborations/{collaboration_id}/submit
+
+Products:
+- POST /products
+- GET /products
+- GET /products/{product_id}
+- POST /products/{product_id}/click
+
+Affiliate:
+- POST /affiliates/links
+- GET /affiliates/earnings
+- GET /affiliates/conversions
+
+Monetization:
+- GET /subscriptions/plans
+- POST /subscriptions/checkout
+- POST /payments/webhook
+- GET /earnings
+- POST /payouts/request
+
+Analytics:
+- GET /analytics/creator
+- GET /analytics/brand
+- GET /analytics/admin
+
+Admin:
+- GET /admin/dashboard
+- GET /admin/users
+- GET /admin/reports
+- POST /admin/moderation/actions
+
+This list is a starting point. Create all additional endpoints required by the actual functionality.
+
+Use proper request and response schemas, pagination, filters, sorting, status codes and error handling.
+
+Document APIs through FastAPI OpenAPI.
+
+---
+
+# 30. FRONTEND UI/UX DESIGN
+
+Create a premium, modern, visually impressive fashion platform.
+
+The UI should feel like a combination of Instagram, Pinterest, a luxury fashion magazine and a professional creator marketplace.
+
+### Design direction
+
+- Premium editorial fashion aesthetic.
+- Modern layouts.
+- Clean typography.
+- Elegant spacing.
+- High-quality photography.
+- Responsive grid layouts.
+- Subtle animations.
+- Smooth transitions.
+- Excellent mobile experience.
+- Dark and light themes.
+- Accessible contrast.
+- Consistent design system.
+
+Suggested color direction:
+
+- Midnight black.
+- Warm ivory.
+- Neutral beige.
+- Soft gray.
+- Electric violet as a limited accent.
+- Elegant typography.
+
+Avoid an overly generic SaaS dashboard appearance.
+
+### Required frontend pages
+
+PUBLIC:
+- Landing page.
+- About page.
+- Features page.
+- Pricing page.
+- Creator discovery page.
+- Brand directory.
+- Fashion Explore page.
+- Login.
+- Registration.
+- Forgot password.
+
+USER:
+- Home feed.
+- Explore.
+- Create post.
+- Edit post.
+- User profile.
+- Followers and following.
+- Saved collections.
+- Digital wardrobe.
+- Outfit creator.
+- Outfit planner.
+- AI stylist.
+- Fashion communities.
+- Fashion challenges.
+- Fashion battles.
+- Product discovery.
+- Product detail.
+- Wishlist.
+- Messages.
+- Notifications.
+- Settings.
+- Premium subscription.
+- Purchase and transaction history.
+
+CREATOR:
+- Creator dashboard.
+- Creator profile editor.
+- Portfolio manager.
+- Media kit.
+- Brand discovery.
+- Campaign directory.
+- Campaign application.
+- Collaboration details.
+- Earnings.
+- Affiliate dashboard.
+- Payout management.
+- Analytics.
+- Subscription settings.
+
+BRAND:
+- Brand onboarding.
+- Brand profile.
+- Brand dashboard.
+- Product manager.
+- Campaign manager.
+- Creator discovery.
+- Creator applications.
+- Collaboration manager.
+- Content approval.
+- Campaign analytics.
+- Affiliate management.
+- Billing.
+- Invoices.
+- Subscription management.
+
+STYLIST:
+- Stylist dashboard.
+- Profile editor.
+- Service manager.
+- Availability calendar.
+- Booking manager.
+- Customer reviews.
+- Earnings.
+
+ADMIN:
+- Admin dashboard.
+- User management.
+- Creator verification.
+- Brand verification.
+- Content moderation.
+- Reports.
+- Campaign monitoring.
+- Financial management.
+- Subscription management.
+- Payout monitoring.
+- Disputes.
+- Platform analytics.
+- System configuration.
+- Audit logs.
+
+Every page must have proper loading, empty, error and success states.
+
+All navigation elements, buttons, filters, forms, menus and actions must work.
+
+Do not create nonfunctional placeholder buttons.
+
+---
+
+# 31. RECOMMENDATION ENGINE
+
+Build an intelligent recommendation system.
+
+Recommendations should consider:
+
+- User interests.
+- Fashion categories.
+- Followed creators.
+- Post interactions.
+- Saved looks.
+- Visual similarity.
+- Content quality.
+- Content freshness.
+- Product relevance.
+- User feedback.
+
+Build separate recommendation systems for:
+
+1. Fashion feed.
+2. Creator discovery.
+3. Similar outfits.
+4. Similar products.
+5. Fashion communities.
+6. Trending fashion.
+7. Personalized AI styling.
+
+Start with a rule-based and weighted recommendation engine.
+
+Keep the architecture extensible for machine-learning ranking models.
+
+Include recommendation feedback and explainability signals where practical.
+
+---
+
+# 32. SEARCH SYSTEM
+
+Implement global search for:
+
+- Users.
+- Creators.
+- Brands.
+- Posts.
+- Outfits.
+- Products.
+- Hashtags.
+- Communities.
+- Campaigns.
+- Stylists.
+
+Support:
+
+- Full-text search.
+- Filters.
+- Sorting.
+- Autocomplete.
+- Recent searches.
+- Trending searches.
+- Visual search.
+- Similarity search.
+
+Use PostgreSQL search initially and OpenSearch when scale requires it.
+
+---
+
+# 33. ANALYTICS AND BUSINESS INTELLIGENCE
+
+Create analytics for three levels.
+
+### User analytics
+
+- Profile views.
+- Follower growth.
+- Post performance.
+- Saved outfits.
+- Engagement history.
+
+### Brand analytics
+
+- Campaign performance.
+- Creator performance.
+- Product clicks.
+- Attributed conversions.
+- Campaign ROI.
+- Budget utilization.
+
+### Platform analytics
+
+- Daily active users.
+- Monthly active users.
+- Retention.
+- Registrations.
+- Creator growth.
+- Brand acquisition.
+- Posts per user.
+- Engagement rate.
+- Subscription conversion.
+- Monthly recurring revenue.
+- Affiliate revenue.
+- Campaign revenue.
+- Average revenue per user.
+- Customer acquisition cost.
+- Lifetime value.
+- Churn.
+- AI usage costs.
+- Operating expenses.
+
+Build attractive charts, tables, filters and downloadable reports.
+
+---
+
+# 34. BACKGROUND TASKS AND PERFORMANCE
+
+Use Celery and Redis for tasks such as:
+
+- Image processing.
+- Video processing.
+- Thumbnail generation.
+- AI image analysis.
+- Embedding generation.
+- Recommendation refresh.
+- Email notifications.
+- Push notifications.
+- Affiliate synchronization.
+- Analytics aggregation.
+- Campaign reminders.
+- Subscription reminders.
+- Payout processing.
+- Scheduled posts.
+- Scheduled challenges.
+
+Use CDN and object storage for media.
+
+Implement database indexes and caching.
+
+Avoid expensive database queries on feed requests.
+
+Use cursor-based pagination for high-volume feeds.
+
+Use database connection pooling.
+
+Build observability for API latency, errors, queue delays and AI service performance.
+
+---
+
+# 35. TESTING AND QUALITY ASSURANCE
+
+Create comprehensive automated tests.
+
+Backend:
+- Authentication tests.
+- Authorization tests.
+- Profile tests.
+- Post creation tests.
+- Feed tests.
+- Follow tests.
+- Campaign tests.
+- Affiliate calculation tests.
+- Subscription tests.
+- Payment webhook tests.
+- Ledger tests.
+- Payout tests.
+- Admin permission tests.
+- AI service tests.
+
+Frontend:
+- Component tests.
+- Form validation tests.
+- Navigation tests.
+- Authentication flow tests.
+- Role-based page tests.
+- Integration tests.
+
+End-to-end:
+- User registration.
+- Creator onboarding.
+- Brand onboarding.
+- Campaign creation.
+- Creator application.
+- Collaboration completion.
+- Payment verification.
+- Affiliate conversion.
+- Subscription purchase.
+- Payout request.
+
+Use mocked payment providers in automated tests. Never use real payments in test environments.
+
+---
+
+# 36. DEPLOYMENT AND DEVOPS
+
+Provide:
+
+- Dockerfiles.
+- Docker Compose.
+- PostgreSQL container.
+- Redis container.
+- Backend container.
+- Frontend container.
+- Celery worker.
+- Celery scheduler.
+- Reverse proxy.
+- Environment configuration.
+- Health checks.
+- Database migrations.
+- Backup strategy.
+- Structured logging.
+- Monitoring.
+- Error tracking.
+- CI/CD configuration.
+
+Prepare the project for cloud deployment.
+
+Support horizontal scaling of stateless API services.
+
+Use object storage rather than storing production media on the API container filesystem.
+
+Provide separate development, staging and production configurations.
+
+---
+
+# 37. ENVIRONMENT VARIABLES
+
+Create complete .env.example files.
+
+Backend variables should include:
+
+APP_NAME=
+APP_ENV=
+DEBUG=
+SECRET_KEY=
+DATABASE_URL=
+REDIS_URL=
+JWT_SECRET_KEY=
+JWT_ACCESS_TOKEN_EXPIRE_MINUTES=
+JWT_REFRESH_TOKEN_EXPIRE_DAYS=
+CORS_ORIGINS=
+STORAGE_PROVIDER=
+STORAGE_BUCKET=
+STORAGE_ENDPOINT=
+STORAGE_ACCESS_KEY=
+STORAGE_SECRET_KEY=
+CDN_BASE_URL=
+SMTP_HOST=
+SMTP_PORT=
+SMTP_USERNAME=
+SMTP_PASSWORD=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+PAYMENT_PROVIDER=
+RAZORPAY_KEY_ID=
+RAZORPAY_KEY_SECRET=
+RAZORPAY_WEBHOOK_SECRET=
+QDRANT_URL=
+QDRANT_API_KEY=
+OLLAMA_BASE_URL=
+OLLAMA_MODEL=
+AI_SERVICE_URL=
+SENTRY_DSN=
+
+Never commit actual secrets.
+
+Validate environment configuration at application startup.
+
+Do not expose secret values to the frontend.
+
+---
+
+# 38. BUSINESS RULES AND FINANCIAL INTEGRITY
+
+Implement these important rules:
+
+1. Each user can access only their own private resources.
+2. Brand accounts can access only their authorized brand data.
+3. Creators cannot approve their own campaign deliverables.
+4. Only eligible completed transactions can produce approved commissions.
+5. Refunds must trigger appropriate commission adjustments.
+6. Payouts require balance validation.
+7. Payment webhooks must be signature-verified.
+8. Financial operations must be transactional and idempotent.
+9. Platform commissions must be configurable.
+10. Subscription entitlements must be validated on the backend.
+11. Campaign budgets must not be overspent.
+12. Disputed transactions must have a controlled resolution workflow.
+13. Admin financial changes must be audited.
+14. Sponsored content must be disclosed.
+15. User data must not be sold as identifiable advertising data.
+
+Use a ledger-based financial architecture.
+
+---
+
+# 39. DEVELOPMENT PHASES
+
+Do not try to generate every module in one unstructured implementation.
+
+Build the application in the following phases.
+
+### Phase 1: Foundation
+
+- Project structure.
+- Database configuration.
+- Authentication.
+- RBAC.
+- User profiles.
+- Brand profiles.
+- Creator profiles.
+- Admin foundation.
+- Initial migrations.
+
+### Phase 2: Social networking
+
+- Posts.
+- Image and video uploads.
+- Feed.
+- Likes.
+- Comments.
+- Follows.
+- Bookmarks.
+- Search.
+- Notifications.
+
+### Phase 3: Fashion ecosystem
+
+- Digital wardrobe.
+- Outfit creator.
+- Outfit calendar.
+- Communities.
+- Fashion battles.
+- Fashion challenges.
+
+### Phase 4: Creator and brand marketplace
+
+- Creator discovery.
+- Brand dashboard.
+- Campaign management.
+- Applications.
+- Collaborations.
+- Content approval.
+- Creator analytics.
+
+### Phase 5: Monetization
+
+- Subscription plans.
+- Payment gateway.
+- Affiliate tracking.
+- Creator earnings.
+- Commission engine.
+- Financial ledger.
+- Payout management.
+- Sponsored content.
+
+### Phase 6: AI services
+
+- AI personal stylist.
+- Clothing classification.
+- Outfit analysis.
+- Color matching.
+- Visual search.
+- Similar product recommendations.
+- AI credits.
+- Virtual try-on.
+
+### Phase 7: Advanced platform
+
+- Messaging.
+- Stylist booking.
+- Advanced recommendations.
+- Brand insights.
+- Advanced admin analytics.
+- Marketing automation.
+
+### Phase 8: Production readiness
+
+- Testing.
+- Performance optimization.
+- Security audit.
+- Docker.
+- CI/CD.
+- Monitoring.
+- Backup.
+- Deployment documentation.
+
+---
+
+# 40. IMPORTANT IMPLEMENTATION INSTRUCTIONS
+
+Follow these rules throughout development.
+
+1. Build a real full-stack application, not a static prototype.
+2. Use FastAPI for the entire backend.
+3. Use PostgreSQL as the primary relational database.
+4. Use proper SQLAlchemy models and Alembic migrations.
+5. Use Pydantic schemas for request and response validation.
+6. Follow modular architecture.
+7. Keep route handlers thin.
+8. Implement business logic in services.
+9. Implement data access in repositories.
+10. Implement reusable authentication and permission dependencies.
+11. Do not hardcode user IDs, prices, commissions, subscription limits or campaign budgets.
+12. Do not use mock data in production.
+13. Do not use local in-memory lists as a replacement for database functionality.
+14. Do not create fake payment success responses.
+15. Do not expose secrets.
+16. Do not implement insecure wallet balances.
+17. Do not leave critical features as TODO comments.
+18. Do not generate giant files containing the entire application.
+19. Keep frontend and backend API contracts consistent.
+20. Add tests for important business logic.
+21. Provide complete error handling.
+22. Implement logging for important success and failure events.
+23. Ensure every major feature has a working UI and backend API.
+24. Use reusable components.
+25. Ensure the application is responsive.
+26. Ensure proper accessibility.
+27. Keep all integrations configurable.
+28. Use open-source models wherever possible.
+29. Optimize for future horizontal scaling.
+30. Do not break existing functionality when adding modules.
+
+---
+
+# 41. REQUIRED PROJECT DELIVERABLES
+
+At completion, provide:
+
+1. Complete FastAPI backend.
+2. Complete frontend.
+3. Mobile-ready API architecture.
+4. PostgreSQL schema and migrations.
+5. Redis integration.
+6. Authentication and RBAC.
+7. All user profiles.
+8. Social networking.
+9. AI stylist.
+10. Digital wardrobe.
+11. Creator marketplace.
+12. Brand management dashboard.
+13. Fashion marketplace.
+14. Affiliate marketing.
+15. Subscription system.
+16. Payment integration.
+17. Creator earning and payout system.
+18. Admin dashboard.
+19. Analytics.
+20. Notifications.
+21. Messaging.
+22. Docker configuration.
+23. Environment examples.
+24. Automated tests.
+25. API documentation.
+26. Setup instructions.
+27. Deployment guide.
+28. Database ER diagram.
+29. Architecture diagram.
+30. Complete README.
+
+---
+
+# 42. FINAL PROJECT SUCCESS CRITERIA
+
+The final application must support these complete business workflows:
+
+WORKFLOW A — NORMAL USER
+
+Register → Complete profile → Select fashion interests → Follow creators → Discover outfits → Save outfits → Upload looks → Receive feedback → Use AI stylist → Subscribe to premium.
+
+WORKFLOW B — FASHION CREATOR
+
+Register → Apply for creator profile → Build portfolio → Publish fashion content → Grow followers → Discover brand campaigns → Apply → Collaborate → Publish sponsored content → Track earnings → Receive payout.
+
+WORKFLOW C — FASHION BRAND
+
+Register → Verify business → Create brand profile → Add products → Subscribe to brand plan → Discover creators → Create campaign → Select creators → Manage collaborations → Review content → Track clicks and sales → Analyze ROI.
+
+WORKFLOW D — AFFILIATE COMMERCE
+
+Creator tags products → User discovers outfit → User clicks product → Merchant records referral → Eligible order is confirmed → Commission is calculated → Platform and creator shares are recorded → Earnings become eligible for payout.
+
+WORKFLOW E — AI STYLIST
+
+User uploads wardrobe items → AI identifies clothing → User requests outfit → AI generates combinations → User saves look → User publishes or shops similar products.
+
+WORKFLOW F — PLATFORM ADMIN
+
+Admin reviews platform metrics → Verifies brands and creators → Moderates content → Monitors campaigns → Reviews payments → Handles disputes → Monitors revenue → Configures platform commissions and plans.
+
+WORKFLOW G — STYLIST
+
+Stylist registers → Creates service packages → User books consultation → Payment is confirmed → Stylist provides service → User reviews service → Platform deducts commission → Stylist receives eligible payout.
+
+The platform should be ready for future expansion, additional markets, more AI services, increased traffic and additional business integrations.
+
+**FINAL INSTRUCTION:**
+
+Start by designing the architecture, complete database relationships, project folder structure, RBAC matrix and implementation roadmap.
+
+Then implement the application phase by phase.
+
+Do not attempt to generate the entire project in one response. Build complete, testable modules, integrate them, and verify that existing functionality continues working.
+
+The final goal is to create a commercial-grade, AI-powered fashion social network and creator economy platform that can attract users, creators, fashion brands and shoppers while generating sustainable revenue for the platform owner.

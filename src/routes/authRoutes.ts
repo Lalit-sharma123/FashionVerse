@@ -1,0 +1,739 @@
+import { Router } from 'express';
+import { and, desc, eq, ilike, inArray, or } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import {
+  aiCredits,
+  blockedUsers,
+  brands,
+  communities,
+  communityMembers,
+  creatorProfiles,
+  follows,
+  notificationPreferences,
+  postBookmarks,
+  posts,
+  stylingServices,
+  stylists,
+  subscriptionPlans,
+  subscriptions,
+  users,
+  verificationRequests,
+  wardrobeItems,
+} from '../db/schema.ts';
+import { optionalAuth, requireAuth, type AuthRequest } from '../middleware/auth.ts';
+import { ensureSeeded } from '../services/seedService.ts';
+
+export const authRouter = Router();
+
+function computeUserBadges(user: {
+  role: string;
+  isVerified: boolean;
+  points: number;
+  streakDays: number;
+}, postsCount: number, followersCount: number): string[] {
+  const badges: string[] = [];
+  if (user.isVerified) badges.push('Verified Member');
+  if (user.role === 'creator') badges.push('Editorial Creator');
+  if (user.role === 'stylist') badges.push('Certified Stylist');
+  if (user.role === 'brand') badges.push('Fashion House');
+  if (user.streakDays >= 7) badges.push(`${user.streakDays}-Day Style Streak`);
+  if (user.points >= 1000) badges.push('Tastemaker 1K+');
+  if (postsCount >= 1) badges.push('Lookbook Contributor');
+  if (followersCount >= 3) badges.push('Community Voice');
+  return badges;
+}
+
+authRouter.get('/me', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const user = req.dbUser!;
+    const [credits] = await db.select().from(aiCredits).where(eq(aiCredits.userId, user.id)).limit(1);
+    const activeSubs = await db
+      .select({
+        id: subscriptions.id,
+        status: subscriptions.status,
+        billingCycle: subscriptions.billingCycle,
+        currentPeriodEnd: subscriptions.currentPeriodEnd,
+        planName: subscriptionPlans.name,
+        planSlug: subscriptionPlans.slug,
+        aiCreditsMonthly: subscriptionPlans.aiCreditsMonthly,
+        maxWardrobeItems: subscriptionPlans.maxWardrobeItems,
+      })
+      .from(subscriptions)
+      .innerJoin(subscriptionPlans, eq(subscriptions.planId, subscriptionPlans.id))
+      .where(eq(subscriptions.userId, user.id))
+      .orderBy(desc(subscriptions.createdAt))
+      .limit(1);
+
+    const verifications = await db
+      .select()
+      .from(verificationRequests)
+      .where(eq(verificationRequests.userId, user.id))
+      .orderBy(desc(verificationRequests.createdAt));
+
+    const [followerRows, followingRows] = await Promise.all([
+      db.select({ id: follows.id }).from(follows).where(eq(follows.followingId, user.id)),
+      db.select({ id: follows.id }).from(follows).where(eq(follows.followerId, user.id)),
+    ]);
+
+    res.json({
+      user: {
+        ...user,
+        followersCount: followerRows.length,
+        followingCount: followingRows.length,
+      },
+      aiCredits: credits ?? { balance: 25, monthlyUsed: 0 },
+      subscription: activeSubs[0] ?? {
+        planName: 'Free Explorer',
+        planSlug: 'free',
+        status: 'active',
+        billingCycle: 'monthly',
+        aiCreditsMonthly: 25,
+        maxWardrobeItems: 40,
+      },
+      verificationRequests: verifications,
+    });
+  } catch (err) {
+    console.error('Failed to fetch current user:', err);
+    res.status(500).json({ error: 'Failed to load account profile.' });
+  }
+});
+
+authRouter.put('/me/onboarding', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const {
+      displayName,
+      username,
+      bio,
+      avatarUrl,
+      coverUrl,
+      location,
+      genderPreference,
+      fashionInterests,
+      preferredCategories,
+      favoriteBrands,
+      favoriteStyles,
+      preferredColors,
+      privacyPrivate,
+      accountType,
+    } = req.body ?? {};
+
+    const cleanUsername =
+      typeof username === 'string' && username.trim().length >= 3
+        ? username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '')
+        : user.username;
+
+    const [updated] = await db
+      .update(users)
+      .set({
+        displayName:
+          typeof displayName === 'string' && displayName.trim()
+            ? displayName.trim().slice(0, 80)
+            : user.displayName,
+        username: cleanUsername,
+        bio: typeof bio === 'string' ? bio.slice(0, 400) : user.bio,
+        avatarUrl: typeof avatarUrl === 'string' && avatarUrl.trim() ? avatarUrl.slice(0, 300) : user.avatarUrl,
+        coverUrl: typeof coverUrl === 'string' ? coverUrl.slice(0, 300) : user.coverUrl,
+        location: typeof location === 'string' ? location.slice(0, 80) : user.location,
+        genderPreference:
+          typeof genderPreference === 'string' ? genderPreference.slice(0, 40) : user.genderPreference,
+        fashionInterests: Array.isArray(fashionInterests)
+          ? fashionInterests.slice(0, 12).map(String)
+          : user.fashionInterests,
+        preferredCategories: Array.isArray(preferredCategories)
+          ? preferredCategories.slice(0, 12).map(String)
+          : user.preferredCategories,
+        favoriteBrands: Array.isArray(favoriteBrands)
+          ? favoriteBrands.slice(0, 12).map(String)
+          : user.favoriteBrands,
+        favoriteStyles: Array.isArray(favoriteStyles)
+          ? favoriteStyles.slice(0, 12).map(String)
+          : user.favoriteStyles,
+        preferredColors: Array.isArray(preferredColors)
+          ? preferredColors.slice(0, 10).map(String)
+          : user.preferredColors,
+        privacyPrivate: typeof privacyPrivate === 'boolean' ? privacyPrivate : user.privacyPrivate,
+        onboardingCompleted: true,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, user.id))
+      .returning();
+
+    // If user chose creator/brand/stylist during onboarding and hasn't applied yet, record draft verification request
+    if (
+      typeof accountType === 'string' &&
+      ['creator', 'brand', 'stylist'].includes(accountType) &&
+      user.role === 'user'
+    ) {
+      const existingVerif = await db
+        .select()
+        .from(verificationRequests)
+        .where(
+          and(
+            eq(verificationRequests.userId, user.id),
+            eq(verificationRequests.targetRole, accountType),
+          ),
+        )
+        .limit(1);
+
+      if (existingVerif.length === 0) {
+        await db.insert(verificationRequests).values({
+          userId: user.id,
+          targetRole: accountType,
+          businessName: updated.displayName,
+          notes: `Submitted via onboarding as ${accountType}`,
+          status: 'pending',
+        });
+      }
+      if (accountType === 'creator') {
+        await db
+          .insert(creatorProfiles)
+          .values({
+            userId: user.id,
+            niche: (updated.fashionInterests || []).join(', ') || 'Editorial & Streetwear',
+            audienceSize: 1000,
+            engagementRatePct: 5,
+            ratePerPostInr: 10000,
+          })
+          .onConflictDoNothing();
+      }
+    }
+
+    res.json({ user: updated });
+  } catch (err) {
+    console.error('Onboarding update failed:', err);
+    res.status(400).json({ error: 'Could not update profile. Username may already be taken.' });
+  }
+});
+
+authRouter.post('/verifications', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const { targetRole, businessName, portfolioUrl, notes } = req.body ?? {};
+    if (!['creator', 'brand', 'stylist', 'agency'].includes(targetRole)) {
+      res.status(400).json({ error: 'Invalid verification target role.' });
+      return;
+    }
+
+    const [created] = await db
+      .insert(verificationRequests)
+      .values({
+        userId: user.id,
+        targetRole,
+        businessName: String(businessName || user.displayName).slice(0, 120),
+        portfolioUrl: String(portfolioUrl || '').slice(0, 240),
+        notes: String(notes || '').slice(0, 500),
+        status: 'pending',
+      })
+      .returning();
+
+    if (targetRole === 'creator') {
+      await db
+        .insert(creatorProfiles)
+        .values({
+          userId: user.id,
+          niche: String(notes || 'Editorial & Streetwear').slice(0, 100),
+          audienceSize: 5000,
+          engagementRatePct: 5,
+          ratePerPostInr: 12000,
+        })
+        .onConflictDoNothing();
+    } else if (targetRole === 'brand') {
+      const brandName = String(businessName || `${user.displayName} Studio`).slice(0, 80);
+      const slug = `${brandName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${user.id}`;
+      await db
+        .insert(brands)
+        .values({
+          ownerUserId: user.id,
+          name: brandName,
+          slug,
+          description: String(notes || 'Independent contemporary fashion label.').slice(0, 300),
+          website: String(portfolioUrl || ''),
+          category: 'Contemporary',
+        })
+        .onConflictDoNothing();
+    } else if (targetRole === 'stylist') {
+      await db
+        .insert(stylists)
+        .values({
+          userId: user.id,
+          specialty: String(businessName || 'Personal Wardrobe Curation').slice(0, 100),
+          bio: String(notes || 'Certified fashion stylist offering personalized outfit edits.').slice(0, 300),
+          hourlyRateInr: 2500,
+        })
+        .onConflictDoNothing();
+    }
+
+    res.status(201).json({ verification: created });
+  } catch (err) {
+    console.error('Verification request failed:', err);
+    res.status(500).json({ error: 'Failed to submit verification application.' });
+  }
+});
+
+// Member directory with follower counts and live follow status
+authRouter.get('/users/directory', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const q = String(req.query.q || '').trim();
+    const roleFilter = String(req.query.role || 'all');
+
+    const userRows = q
+      ? await db
+          .select()
+          .from(users)
+          .where(
+            and(
+              eq(users.isActive, true),
+              or(ilike(users.displayName, `%${q}%`), ilike(users.username, `%${q}%`), ilike(users.bio, `%${q}%`)),
+            ),
+          )
+          .limit(50)
+      : await db.select().from(users).where(eq(users.isActive, true)).orderBy(desc(users.points)).limit(50);
+
+    const filtered = roleFilter !== 'all' ? userRows.filter((u) => u.role === roleFilter) : userRows;
+
+    const [allFollows, allPosts] = await Promise.all([
+      db.select().from(follows),
+      db.select({ authorId: posts.authorId }).from(posts).where(eq(posts.status, 'published')),
+    ]);
+
+    const followerCountMap = new Map<number, number>();
+    const followingCountMap = new Map<number, number>();
+    const myFollowingSet = new Set<number>();
+
+    for (const f of allFollows) {
+      followerCountMap.set(f.followingId, (followerCountMap.get(f.followingId) || 0) + 1);
+      followingCountMap.set(f.followerId, (followingCountMap.get(f.followerId) || 0) + 1);
+      if (req.dbUser && f.followerId === req.dbUser.id) {
+        myFollowingSet.add(f.followingId);
+      }
+    }
+
+    const postCountMap = new Map<number, number>();
+    for (const p of allPosts) {
+      postCountMap.set(p.authorId, (postCountMap.get(p.authorId) || 0) + 1);
+    }
+
+    res.json({
+      users: filtered.map((u) => ({
+        id: u.id,
+        username: u.username,
+        displayName: u.displayName,
+        bio: u.bio,
+        avatarUrl: u.avatarUrl,
+        coverUrl: u.coverUrl,
+        role: u.role,
+        isVerified: u.isVerified,
+        location: u.location,
+        fashionInterests: u.fashionInterests,
+        points: u.points,
+        followersCount: followerCountMap.get(u.id) || 0,
+        followingCount: followingCountMap.get(u.id) || 0,
+        postsCount: postCountMap.get(u.id) || 0,
+        isFollowing: myFollowingSet.has(u.id),
+      })),
+    });
+  } catch (err) {
+    console.error('Directory fetch error:', err);
+    res.status(500).json({ error: 'Failed to load community directory.' });
+  }
+});
+
+// Complete User Profile (Normal / Creator / Brand / Stylist)
+authRouter.get('/profiles/:username', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const username = String(req.params.username).toLowerCase();
+    const [profile] = await db.select().from(users).where(eq(users.username, username)).limit(1);
+    if (!profile) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+
+    const [followerRows, followingRows] = await Promise.all([
+      db.select().from(follows).where(eq(follows.followingId, profile.id)),
+      db.select().from(follows).where(eq(follows.followerId, profile.id)),
+    ]);
+
+    const viewerId = req.dbUser?.id ?? null;
+    const isOwner = viewerId === profile.id;
+    const isFollowing = viewerId ? followerRows.some((f) => f.followerId === viewerId) : false;
+    const isFollowedBy = viewerId ? followingRows.some((f) => f.followingId === viewerId) : false;
+
+    let isBlocked = false;
+    if (viewerId && !isOwner) {
+      const [blk] = await db
+        .select()
+        .from(blockedUsers)
+        .where(and(eq(blockedUsers.blockerId, viewerId), eq(blockedUsers.blockedId, profile.id)))
+        .limit(1);
+      isBlocked = Boolean(blk);
+    }
+
+    const canViewPrivate = !profile.privacyPrivate || isOwner || isFollowing || req.dbUser?.role === 'admin';
+
+    const allUserPosts = canViewPrivate
+      ? await db
+          .select()
+          .from(posts)
+          .where(eq(posts.authorId, profile.id))
+          .orderBy(desc(posts.createdAt))
+          .limit(30)
+      : [];
+
+    const visiblePosts = isOwner
+      ? allUserPosts
+      : allUserPosts.filter((p) => p.status === 'published');
+
+    const [creatorRows, brandRows, stylistRows, membershipRows, bookmarkRows, wardrobeRows] =
+      await Promise.all([
+        db.select().from(creatorProfiles).where(eq(creatorProfiles.userId, profile.id)).limit(1),
+        db.select().from(brands).where(eq(brands.ownerUserId, profile.id)),
+        db.select().from(stylists).where(eq(stylists.userId, profile.id)).limit(1),
+        db
+          .select({
+            id: communities.id,
+            name: communities.name,
+            slug: communities.slug,
+            category: communities.category,
+            membersCount: communities.membersCount,
+          })
+          .from(communityMembers)
+          .innerJoin(communities, eq(communityMembers.communityId, communities.id))
+          .where(eq(communityMembers.userId, profile.id)),
+        canViewPrivate
+          ? db
+              .select({
+                id: posts.id,
+                title: posts.title,
+                imageUrl: posts.imageUrl,
+                category: posts.category,
+                collectionName: postBookmarks.collectionName,
+              })
+              .from(postBookmarks)
+              .innerJoin(posts, eq(postBookmarks.postId, posts.id))
+              .where(eq(postBookmarks.userId, profile.id))
+              .orderBy(desc(postBookmarks.createdAt))
+              .limit(20)
+          : Promise.resolve([]),
+        canViewPrivate
+          ? db
+              .select()
+              .from(wardrobeItems)
+              .where(eq(wardrobeItems.userId, profile.id))
+              .orderBy(desc(wardrobeItems.wearCount))
+              .limit(12)
+          : Promise.resolve([]),
+      ]);
+
+    const stylistData = stylistRows[0] ?? null;
+    const stylistSrv = stylistData
+      ? await db.select().from(stylingServices).where(eq(stylingServices.stylistId, stylistData.id))
+      : [];
+
+    const badges = computeUserBadges(profile, visiblePosts.length, followerRows.length);
+
+    res.json({
+      profile: {
+        id: profile.id,
+        username: profile.username,
+        displayName: profile.displayName,
+        bio: profile.bio,
+        avatarUrl: profile.avatarUrl,
+        coverUrl: profile.coverUrl,
+        role: profile.role,
+        isVerified: profile.isVerified,
+        fashionInterests: profile.fashionInterests,
+        preferredCategories: profile.preferredCategories,
+        favoriteBrands: profile.favoriteBrands,
+        favoriteStyles: profile.favoriteStyles,
+        preferredColors: profile.preferredColors,
+        location: profile.location,
+        privacyPrivate: profile.privacyPrivate,
+        points: profile.points,
+        streakDays: profile.streakDays,
+        followersCount: followerRows.length,
+        followingCount: followingRows.length,
+        postsCount: visiblePosts.filter((p) => p.status === 'published').length,
+        isFollowing,
+        isFollowedBy,
+        isBlocked,
+        canViewPrivate,
+        badges,
+      },
+      posts: visiblePosts,
+      creatorProfile: creatorRows[0] ?? null,
+      brands: brandRows,
+      stylistProfile: stylistData ? { ...stylistData, services: stylistSrv } : null,
+      joinedCommunities: membershipRows,
+      savedCollections: bookmarkRows,
+      wardrobePreview: wardrobeRows,
+    });
+  } catch (err) {
+    console.error('Profile lookup failed:', err);
+    res.status(500).json({ error: 'Failed to fetch user profile.' });
+  }
+});
+
+// Followers list by username
+authRouter.get('/profiles/:username/followers', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const username = String(req.params.username).toLowerCase();
+    const [target] = await db.select().from(users).where(eq(users.username, username)).limit(1);
+    if (!target) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+
+    const followerEdges = await db
+      .select({ followerId: follows.followerId })
+      .from(follows)
+      .where(eq(follows.followingId, target.id));
+
+    const ids = followerEdges.map((f) => f.followerId);
+    if (ids.length === 0) {
+      res.json({ users: [] });
+      return;
+    }
+
+    const rows = await db.select().from(users).where(inArray(users.id, ids));
+    let myFollowing = new Set<number>();
+    if (req.dbUser) {
+      const mine = await db
+        .select({ followingId: follows.followingId })
+        .from(follows)
+        .where(eq(follows.followerId, req.dbUser.id));
+      myFollowing = new Set(mine.map((m) => m.followingId));
+    }
+
+    res.json({
+      users: rows.map((u) => ({
+        id: u.id,
+        username: u.username,
+        displayName: u.displayName,
+        bio: u.bio,
+        avatarUrl: u.avatarUrl,
+        role: u.role,
+        isVerified: u.isVerified,
+        location: u.location,
+        points: u.points,
+        isFollowing: myFollowing.has(u.id),
+      })),
+    });
+  } catch (err) {
+    console.error('Followers list error:', err);
+    res.status(500).json({ error: 'Failed to load followers.' });
+  }
+});
+
+// Following list by username
+authRouter.get('/profiles/:username/following', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    await ensureSeeded();
+    const username = String(req.params.username).toLowerCase();
+    const [target] = await db.select().from(users).where(eq(users.username, username)).limit(1);
+    if (!target) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+
+    const followingEdges = await db
+      .select({ followingId: follows.followingId })
+      .from(follows)
+      .where(eq(follows.followerId, target.id));
+
+    const ids = followingEdges.map((f) => f.followingId);
+    if (ids.length === 0) {
+      res.json({ users: [] });
+      return;
+    }
+
+    const rows = await db.select().from(users).where(inArray(users.id, ids));
+    let myFollowing = new Set<number>();
+    if (req.dbUser) {
+      const mine = await db
+        .select({ followingId: follows.followingId })
+        .from(follows)
+        .where(eq(follows.followerId, req.dbUser.id));
+      myFollowing = new Set(mine.map((m) => m.followingId));
+    }
+
+    res.json({
+      users: rows.map((u) => ({
+        id: u.id,
+        username: u.username,
+        displayName: u.displayName,
+        bio: u.bio,
+        avatarUrl: u.avatarUrl,
+        role: u.role,
+        isVerified: u.isVerified,
+        location: u.location,
+        points: u.points,
+        isFollowing: myFollowing.has(u.id),
+      })),
+    });
+  } catch (err) {
+    console.error('Following list error:', err);
+    res.status(500).json({ error: 'Failed to load following list.' });
+  }
+});
+
+// Personal Profile Analytics
+authRouter.get('/profiles/me/analytics', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const [userPosts, followerRows, followingRows] = await Promise.all([
+      db.select().from(posts).where(eq(posts.authorId, user.id)),
+      db.select().from(follows).where(eq(follows.followingId, user.id)),
+      db.select().from(follows).where(eq(follows.followerId, user.id)),
+    ]);
+
+    const totalViews = userPosts.reduce((s, p) => s + p.impressionsCount, 0);
+    const totalLikes = userPosts.reduce((s, p) => s + p.likesCount, 0);
+    const totalSaves = userPosts.reduce((s, p) => s + p.savesCount, 0);
+    const totalComments = userPosts.reduce((s, p) => s + p.commentsCount, 0);
+
+    res.json({
+      followersCount: followerRows.length,
+      followingCount: followingRows.length,
+      postsCount: userPosts.length,
+      totalViews,
+      totalLikes,
+      totalSaves,
+      totalComments,
+    });
+  } catch (err) {
+    console.error('Profile analytics error:', err);
+    res.status(500).json({ error: 'Failed to compute profile analytics.' });
+  }
+});
+
+// Block / Unblock users
+authRouter.get('/me/blocked', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const rows = await db
+      .select({
+        id: users.id,
+        username: users.username,
+        displayName: users.displayName,
+        avatarUrl: users.avatarUrl,
+      })
+      .from(blockedUsers)
+      .innerJoin(users, eq(blockedUsers.blockedId, users.id))
+      .where(eq(blockedUsers.blockerId, req.dbUser!.id));
+    res.json({ blockedUsers: rows });
+  } catch (err) {
+    console.error('Blocked users fetch error:', err);
+    res.status(500).json({ error: 'Failed to load blocked accounts.' });
+  }
+});
+
+authRouter.post('/users/:id/block', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const targetId = Number(req.params.id);
+    const user = req.dbUser!;
+    if (targetId === user.id) {
+      res.status(400).json({ error: 'Cannot block your own account.' });
+      return;
+    }
+
+    const existing = await db
+      .select()
+      .from(blockedUsers)
+      .where(and(eq(blockedUsers.blockerId, user.id), eq(blockedUsers.blockedId, targetId)))
+      .limit(1);
+
+    if (existing.length > 0) {
+      await db
+        .delete(blockedUsers)
+        .where(and(eq(blockedUsers.blockerId, user.id), eq(blockedUsers.blockedId, targetId)));
+      res.json({ blocked: false });
+      return;
+    }
+
+    await db.insert(blockedUsers).values({ blockerId: user.id, blockedId: targetId });
+    // Remove mutual follow edges on block
+    await db
+      .delete(follows)
+      .where(
+        or(
+          and(eq(follows.followerId, user.id), eq(follows.followingId, targetId)),
+          and(eq(follows.followerId, targetId), eq(follows.followingId, user.id)),
+        ),
+      );
+    res.json({ blocked: true });
+  } catch (err) {
+    console.error('Block toggle error:', err);
+    res.status(500).json({ error: 'Failed to update block status.' });
+  }
+});
+
+// Notification preferences
+authRouter.get('/me/notification-preferences', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const [prefs] = await db
+      .select()
+      .from(notificationPreferences)
+      .where(eq(notificationPreferences.userId, req.dbUser!.id))
+      .limit(1);
+    res.json({
+      preferences: prefs ?? {
+        emailFollows: true,
+        emailComments: true,
+        emailCampaigns: true,
+        pushMessages: true,
+      },
+    });
+  } catch (err) {
+    console.error('Notification prefs error:', err);
+    res.status(500).json({ error: 'Failed to load notification preferences.' });
+  }
+});
+
+authRouter.put('/me/notification-preferences', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const { emailFollows, emailComments, emailCampaigns, pushMessages } = req.body ?? {};
+    const [saved] = await db
+      .insert(notificationPreferences)
+      .values({
+        userId: req.dbUser!.id,
+        emailFollows: emailFollows !== false,
+        emailComments: emailComments !== false,
+        emailCampaigns: emailCampaigns !== false,
+        pushMessages: pushMessages !== false,
+      })
+      .onConflictDoUpdate({
+        target: notificationPreferences.userId,
+        set: {
+          emailFollows: emailFollows !== false,
+          emailComments: emailComments !== false,
+          emailCampaigns: emailCampaigns !== false,
+          pushMessages: pushMessages !== false,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    res.json({ preferences: saved });
+  } catch (err) {
+    console.error('Update notification prefs error:', err);
+    res.status(500).json({ error: 'Failed to save notification preferences.' });
+  }
+});
+
+// Account deactivation toggle
+authRouter.post('/me/deactivate', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const [updated] = await db
+      .update(users)
+      .set({ isActive: false, privacyPrivate: true, updatedAt: new Date() })
+      .where(eq(users.id, req.dbUser!.id))
+      .returning();
+    res.json({ deactivated: true, user: updated });
+  } catch (err) {
+    console.error('Deactivate account error:', err);
+    res.status(500).json({ error: 'Failed to deactivate account.' });
+  }
+});

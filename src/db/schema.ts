@@ -1,0 +1,757 @@
+import {
+  boolean,
+  integer,
+  jsonb,
+  pgTable,
+  serial,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
+
+// ==========================================
+// 1. IDENTITY, PROFILES & RBAC
+// ==========================================
+
+export const users = pgTable('users', {
+  id: serial('id').primaryKey(),
+  uid: text('uid').notNull().unique(),
+  email: text('email').notNull(),
+  username: text('username').notNull().unique(),
+  displayName: text('display_name').notNull(),
+  bio: text('bio').default('').notNull(),
+  avatarUrl: text('avatar_url').default('').notNull(),
+  coverUrl: text('cover_url').default('').notNull(),
+  role: text('role').default('user').notNull(), // user | creator | brand | stylist | agency | moderator | admin
+  isVerified: boolean('is_verified').default(false).notNull(),
+  isSuspended: boolean('is_suspended').default(false).notNull(),
+  fashionInterests: jsonb('fashion_interests').$type<string[]>().default([]).notNull(),
+  preferredCategories: jsonb('preferred_categories').$type<string[]>().default([]).notNull(),
+  favoriteBrands: jsonb('favorite_brands').$type<string[]>().default([]).notNull(),
+  favoriteStyles: jsonb('favorite_styles').$type<string[]>().default([]).notNull(),
+  preferredColors: jsonb('preferred_colors').$type<string[]>().default([]).notNull(),
+  genderPreference: text('gender_preference').default('').notNull(),
+  location: text('location').default('Mumbai, India').notNull(),
+  privacyPrivate: boolean('privacy_private').default(false).notNull(),
+  isActive: boolean('is_active').default(true).notNull(),
+  points: integer('points').default(100).notNull(),
+  streakDays: integer('streak_days').default(1).notNull(),
+  onboardingCompleted: boolean('onboarding_completed').default(false).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const blockedUsers = pgTable(
+  'blocked_users',
+  {
+    id: serial('id').primaryKey(),
+    blockerId: integer('blocker_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    blockedId: integer('blocked_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('blocked_users_unique').on(table.blockerId, table.blockedId)],
+);
+
+export const verificationRequests = pgTable('verification_requests', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  targetRole: text('target_role').notNull(), // creator | brand | stylist | agency
+  businessName: text('business_name').default('').notNull(),
+  portfolioUrl: text('portfolio_url').default('').notNull(),
+  notes: text('notes').default('').notNull(),
+  status: text('status').default('pending').notNull(), // pending | approved | rejected
+  reviewedByUserId: integer('reviewed_by_user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// ==========================================
+// 2. SOCIAL FASHION NETWORK
+// ==========================================
+
+export const posts = pgTable('posts', {
+  id: serial('id').primaryKey(),
+  authorId: integer('author_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  title: text('title').notNull(),
+  caption: text('caption').notNull(),
+  imageUrl: text('image_url').default('').notNull(),
+  category: text('category').default('Streetwear').notNull(),
+  hashtags: jsonb('hashtags').$type<string[]>().default([]).notNull(),
+  taggedProductIds: jsonb('tagged_product_ids').$type<number[]>().default([]).notNull(),
+  isSponsored: boolean('is_sponsored').default(false).notNull(),
+  sponsorBrandName: text('sponsor_brand_name').default('').notNull(),
+  location: text('location').default('').notNull(),
+  repostOfPostId: integer('repost_of_post_id'),
+  status: text('status').default('published').notNull(), // published | draft | scheduled | removed
+  likesCount: integer('likes_count').default(0).notNull(),
+  commentsCount: integer('comments_count').default(0).notNull(),
+  savesCount: integer('saves_count').default(0).notNull(),
+  sharesCount: integer('shares_count').default(0).notNull(),
+  impressionsCount: integer('impressions_count').default(0).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const postLikes = pgTable(
+  'post_likes',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('post_likes_unique').on(table.postId, table.userId)],
+);
+
+export const postBookmarks = pgTable(
+  'post_bookmarks',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    collectionName: text('collection_name').default('Saved Looks').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('post_bookmarks_unique').on(table.postId, table.userId)],
+);
+
+export const postComments = pgTable('post_comments', {
+  id: serial('id').primaryKey(),
+  postId: integer('post_id')
+    .references(() => posts.id, { onDelete: 'cascade' })
+    .notNull(),
+  authorId: integer('author_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  parentId: integer('parent_id'),
+  content: text('content').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const follows = pgTable(
+  'follows',
+  {
+    id: serial('id').primaryKey(),
+    followerId: integer('follower_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    followingId: integer('following_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('follows_unique').on(table.followerId, table.followingId)],
+);
+
+// ==========================================
+// 3. DIGITAL WARDROBE, OUTFIT STUDIO & CALENDAR
+// ==========================================
+
+export const wardrobeItems = pgTable('wardrobe_items', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  name: text('name').notNull(),
+  category: text('category').notNull(),
+  brand: text('brand').default('').notNull(),
+  color: text('color').default('Neutral').notNull(),
+  size: text('size').default('M').notNull(),
+  priceInr: integer('price_inr').default(0).notNull(),
+  imageUrl: text('image_url').default('').notNull(),
+  tags: jsonb('tags').$type<string[]>().default([]).notNull(),
+  isFavorite: boolean('is_favorite').default(false).notNull(),
+  wearCount: integer('wear_count').default(0).notNull(),
+  isAvailable: boolean('is_available').default(true).notNull(),
+  aiClassified: boolean('ai_classified').default(false).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const outfits = pgTable('outfits', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  title: text('title').notNull(),
+  occasion: text('occasion').default('Casual').notNull(),
+  season: text('season').default('All Season').notNull(),
+  itemIds: jsonb('item_ids').$type<number[]>().default([]).notNull(),
+  notes: text('notes').default('').notNull(),
+  collageLayout: jsonb('collage_layout')
+    .$type<Array<{ itemId: number; x: number; y: number; scale: number }>>()
+    .default([])
+    .notNull(),
+  isPublished: boolean('is_published').default(false).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const outfitCalendar = pgTable('outfit_calendar', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  outfitId: integer('outfit_id').references(() => outfits.id, { onDelete: 'set null' }),
+  plannedDate: text('planned_date').notNull(), // YYYY-MM-DD
+  eventName: text('event_name').notNull(),
+  weatherNote: text('weather_note').default('').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// ==========================================
+// 4. COMMUNITIES & FASHION BATTLES
+// ==========================================
+
+export const communities = pgTable('communities', {
+  id: serial('id').primaryKey(),
+  slug: text('slug').notNull().unique(),
+  name: text('name').notNull(),
+  description: text('description').notNull(),
+  category: text('category').notNull(),
+  isPrivate: boolean('is_private').default(false).notNull(),
+  creatorId: integer('creator_id').references(() => users.id),
+  membersCount: integer('members_count').default(1).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const communityMembers = pgTable(
+  'community_members',
+  {
+    id: serial('id').primaryKey(),
+    communityId: integer('community_id')
+      .references(() => communities.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    role: text('role').default('member').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('community_members_unique').on(table.communityId, table.userId)],
+);
+
+export const communityPosts = pgTable('community_posts', {
+  id: serial('id').primaryKey(),
+  communityId: integer('community_id')
+    .references(() => communities.id, { onDelete: 'cascade' })
+    .notNull(),
+  authorId: integer('author_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  title: text('title').notNull(),
+  content: text('content').notNull(),
+  postType: text('post_type').default('discussion').notNull(), // discussion | rate_my_outfit | poll
+  votesA: integer('votes_a').default(0).notNull(),
+  votesB: integer('votes_b').default(0).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const fashionBattles = pgTable('fashion_battles', {
+  id: serial('id').primaryKey(),
+  title: text('title').notNull(),
+  theme: text('theme').notNull(),
+  contenderAPostId: integer('contender_a_post_id')
+    .references(() => posts.id, { onDelete: 'cascade' })
+    .notNull(),
+  contenderBPostId: integer('contender_b_post_id')
+    .references(() => posts.id, { onDelete: 'cascade' })
+    .notNull(),
+  votesA: integer('votes_a').default(0).notNull(),
+  votesB: integer('votes_b').default(0).notNull(),
+  status: text('status').default('active').notNull(),
+  endsAt: timestamp('ends_at').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const battleVotes = pgTable(
+  'battle_votes',
+  {
+    id: serial('id').primaryKey(),
+    battleId: integer('battle_id')
+      .references(() => fashionBattles.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    choice: text('choice').notNull(), // A | B
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('battle_votes_unique').on(table.battleId, table.userId)],
+);
+
+export const fashionChallenges = pgTable('fashion_challenges', {
+  id: serial('id').primaryKey(),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  category: text('category').default('Styling').notNull(),
+  frequency: text('frequency').default('weekly').notNull(), // daily | weekly | monthly
+  rewardPoints: integer('reward_points').default(150).notNull(),
+  endsAt: timestamp('ends_at').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const challengeParticipants = pgTable(
+  'challenge_participants',
+  {
+    id: serial('id').primaryKey(),
+    challengeId: integer('challenge_id')
+      .references(() => fashionChallenges.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    entryNote: text('entry_note').default('').notNull(),
+    score: integer('score').default(10).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('challenge_part_unique').on(table.challengeId, table.userId)],
+);
+
+// ==========================================
+// 5. BRANDS, PRODUCTS & AFFILIATE COMMERCE
+// ==========================================
+
+export const brands = pgTable('brands', {
+  id: serial('id').primaryKey(),
+  ownerUserId: integer('owner_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  name: text('name').notNull(),
+  slug: text('slug').notNull().unique(),
+  description: text('description').notNull(),
+  website: text('website').default('').notNull(),
+  category: text('category').default('Contemporary').notNull(),
+  isVerified: boolean('is_verified').default(false).notNull(),
+  followersCount: integer('followers_count').default(0).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const products = pgTable('products', {
+  id: serial('id').primaryKey(),
+  brandId: integer('brand_id')
+    .references(() => brands.id, { onDelete: 'cascade' })
+    .notNull(),
+  name: text('name').notNull(),
+  description: text('description').notNull(),
+  category: text('category').notNull(),
+  priceInr: integer('price_inr').notNull(),
+  discountPct: integer('discount_pct').default(0).notNull(),
+  imageUrl: text('image_url').default('').notNull(),
+  colors: jsonb('colors').$type<string[]>().default([]).notNull(),
+  sizes: jsonb('sizes').$type<string[]>().default([]).notNull(),
+  merchantUrl: text('merchant_url').default('https://fashionverse.shop').notNull(),
+  inStock: boolean('in_stock').default(true).notNull(),
+  clicksCount: integer('clicks_count').default(0).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const wishlists = pgTable(
+  'wishlists',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    productId: integer('product_id')
+      .references(() => products.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('wishlists_unique').on(table.userId, table.productId)],
+);
+
+export const brandFollows = pgTable(
+  'brand_follows',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    brandId: integer('brand_id')
+      .references(() => brands.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('brand_follows_unique').on(table.userId, table.brandId)],
+);
+
+export const productReviews = pgTable('product_reviews', {
+  id: serial('id').primaryKey(),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  rating: integer('rating').default(5).notNull(),
+  comment: text('comment').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const affiliateLinks = pgTable('affiliate_links', {
+  id: serial('id').primaryKey(),
+  creatorId: integer('creator_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull(),
+  trackingCode: text('tracking_code').notNull().unique(),
+  clicksCount: integer('clicks_count').default(0).notNull(),
+  conversionsCount: integer('conversions_count').default(0).notNull(),
+  commissionRatePct: integer('commission_rate_pct').default(10).notNull(), // Merchant %
+  creatorSharePct: integer('creator_share_pct').default(70).notNull(), // Creator split % of commission
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const affiliateEvents = pgTable('affiliate_events', {
+  id: serial('id').primaryKey(),
+  linkId: integer('link_id')
+    .references(() => affiliateLinks.id, { onDelete: 'cascade' })
+    .notNull(),
+  eventType: text('event_type').notNull(), // click | conversion | refund
+  orderAmountInr: integer('order_amount_inr').default(0).notNull(),
+  totalCommissionInr: integer('total_commission_inr').default(0).notNull(),
+  creatorShareInr: integer('creator_share_inr').default(0).notNull(),
+  platformShareInr: integer('platform_share_inr').default(0).notNull(),
+  status: text('status').default('recorded').notNull(), // recorded | approved | adjusted
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// ==========================================
+// 6. CREATOR MARKETPLACE & CAMPAIGNS
+// ==========================================
+
+export const creatorProfiles = pgTable('creator_profiles', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  niche: text('niche').default('Editorial & Streetwear').notNull(),
+  audienceSize: integer('audience_size').default(0).notNull(),
+  engagementRatePct: integer('engagement_rate_pct').default(4).notNull(), // stored * 1 or integer %
+  ratePerPostInr: integer('rate_per_post_inr').default(15000).notNull(),
+  availabilityStatus: text('availability_status').default('available').notNull(),
+  mediaKitSummary: text('media_kit_summary').default('').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const campaigns = pgTable('campaigns', {
+  id: serial('id').primaryKey(),
+  brandId: integer('brand_id')
+    .references(() => brands.id, { onDelete: 'cascade' })
+    .notNull(),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  objective: text('objective').default('Brand Awareness & Sales').notNull(),
+  category: text('category').default('Contemporary').notNull(),
+  budgetInr: integer('budget_inr').notNull(),
+  spentInr: integer('spent_inr').default(0).notNull(),
+  minFollowers: integer('min_followers').default(1000).notNull(),
+  deliverables: text('deliverables').default('1 Editorial Reel + 2 Tagged Outfit Posts').notNull(),
+  platformFeePct: integer('platform_fee_pct').default(15).notNull(),
+  status: text('status').default('open').notNull(), // open | active | completed | paused
+  startDate: text('start_date').notNull(),
+  endDate: text('end_date').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const campaignApplications = pgTable(
+  'campaign_applications',
+  {
+    id: serial('id').primaryKey(),
+    campaignId: integer('campaign_id')
+      .references(() => campaigns.id, { onDelete: 'cascade' })
+      .notNull(),
+    creatorId: integer('creator_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    pitch: text('pitch').notNull(),
+    proposedRateInr: integer('proposed_rate_inr').notNull(),
+    status: text('status').default('pending').notNull(), // pending | accepted | rejected
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('campaign_app_unique').on(table.campaignId, table.creatorId)],
+);
+
+export const collaborations = pgTable('collaborations', {
+  id: serial('id').primaryKey(),
+  campaignId: integer('campaign_id')
+    .references(() => campaigns.id, { onDelete: 'cascade' })
+    .notNull(),
+  brandId: integer('brand_id')
+    .references(() => brands.id, { onDelete: 'cascade' })
+    .notNull(),
+  creatorId: integer('creator_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  agreedAmountInr: integer('agreed_amount_inr').notNull(),
+  platformFeePct: integer('platform_fee_pct').default(15).notNull(),
+  deliverableUrl: text('deliverable_url').default('').notNull(),
+  deliverableNotes: text('deliverable_notes').default('').notNull(),
+  status: text('status').default('active').notNull(), // active | submitted | approved | disputed | completed
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// ==========================================
+// 7. MONETIZATION, SUBSCRIPTIONS & DOUBLE-ENTRY LEDGER
+// ==========================================
+
+export const subscriptionPlans = pgTable('subscription_plans', {
+  id: serial('id').primaryKey(),
+  slug: text('slug').notNull().unique(),
+  name: text('name').notNull(),
+  targetAudience: text('target_audience').notNull(), // user | creator | brand
+  monthlyPriceInr: integer('monthly_price_inr').notNull(),
+  yearlyPriceInr: integer('yearly_price_inr').notNull(),
+  aiCreditsMonthly: integer('ai_credits_monthly').notNull(),
+  maxWardrobeItems: integer('max_wardrobe_items').notNull(),
+  platformFeeDiscountPct: integer('platform_fee_discount_pct').default(0).notNull(),
+  features: jsonb('features').$type<string[]>().default([]).notNull(),
+  isActive: boolean('is_active').default(true).notNull(),
+});
+
+export const subscriptions = pgTable('subscriptions', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  planId: integer('plan_id')
+    .references(() => subscriptionPlans.id)
+    .notNull(),
+  billingCycle: text('billing_cycle').default('monthly').notNull(),
+  status: text('status').default('active').notNull(), // active | cancelled | expired
+  currentPeriodEnd: timestamp('current_period_end').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const ledgerAccounts = pgTable('ledger_accounts', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+  accountType: text('account_type').notNull(), // creator_payable | stylist_payable | brand_billing | platform_revenue | escrow
+  currency: text('currency').default('INR').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const ledgerEntries = pgTable('ledger_entries', {
+  id: serial('id').primaryKey(),
+  transactionGroupId: text('transaction_group_id').notNull(),
+  accountId: integer('account_id')
+    .references(() => ledgerAccounts.id, { onDelete: 'cascade' })
+    .notNull(),
+  direction: text('direction').notNull(), // credit | debit
+  amountInr: integer('amount_inr').notNull(),
+  referenceType: text('reference_type').notNull(), // subscription | campaign | affiliate | booking | payout | ai_credits
+  referenceId: text('reference_id').notNull(),
+  description: text('description').notNull(),
+  idempotencyKey: text('idempotency_key').notNull().unique(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const payoutRequests = pgTable('payout_requests', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  amountInr: integer('amount_inr').notNull(),
+  payoutMethod: text('payout_method').notNull(),
+  status: text('status').default('pending').notNull(), // pending | approved | paid | rejected
+  processedByUserId: integer('processed_by_user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// ==========================================
+// 8. STYLIST BOOKING MARKETPLACE
+// ==========================================
+
+export const stylists = pgTable('stylists', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  specialty: text('specialty').notNull(),
+  experienceYears: integer('experience_years').default(3).notNull(),
+  bio: text('bio').notNull(),
+  hourlyRateInr: integer('hourly_rate_inr').default(2500).notNull(),
+  ratingAvg: integer('rating_avg').default(5).notNull(),
+  reviewsCount: integer('reviews_count').default(0).notNull(),
+  isVerified: boolean('is_verified').default(false).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const stylingServices = pgTable('styling_services', {
+  id: serial('id').primaryKey(),
+  stylistId: integer('stylist_id')
+    .references(() => stylists.id, { onDelete: 'cascade' })
+    .notNull(),
+  title: text('title').notNull(),
+  description: text('description').notNull(),
+  durationMinutes: integer('duration_minutes').default(60).notNull(),
+  priceInr: integer('price_inr').notNull(),
+  deliveryMode: text('delivery_mode').default('online').notNull(), // online | in_person
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const bookings = pgTable('bookings', {
+  id: serial('id').primaryKey(),
+  serviceId: integer('service_id')
+    .references(() => stylingServices.id, { onDelete: 'cascade' })
+    .notNull(),
+  stylistId: integer('stylist_id')
+    .references(() => stylists.id, { onDelete: 'cascade' })
+    .notNull(),
+  clientUserId: integer('client_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  scheduledSlot: text('scheduled_slot').notNull(),
+  notes: text('notes').default('').notNull(),
+  amountInr: integer('amount_inr').notNull(),
+  platformFeePct: integer('platform_fee_pct').default(15).notNull(),
+  status: text('status').default('confirmed').notNull(), // pending | confirmed | completed | cancelled
+  reviewRating: integer('review_rating'),
+  reviewText: text('review_text'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// ==========================================
+// 9. MESSAGING, NOTIFICATIONS, MODERATION & ADMIN
+// ==========================================
+
+export const conversations = pgTable('conversations', {
+  id: serial('id').primaryKey(),
+  title: text('title').default('').notNull(),
+  isGroup: boolean('is_group').default(false).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const conversationMembers = pgTable(
+  'conversation_members',
+  {
+    id: serial('id').primaryKey(),
+    conversationId: integer('conversation_id')
+      .references(() => conversations.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('conv_members_unique').on(table.conversationId, table.userId)],
+);
+
+export const messages = pgTable('messages', {
+  id: serial('id').primaryKey(),
+  conversationId: integer('conversation_id')
+    .references(() => conversations.id, { onDelete: 'cascade' })
+    .notNull(),
+  senderId: integer('sender_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  content: text('content').notNull(),
+  sharedPostId: integer('shared_post_id').references(() => posts.id, { onDelete: 'set null' }),
+  sharedProductId: integer('shared_product_id').references(() => products.id, { onDelete: 'set null' }),
+  isRead: boolean('is_read').default(false).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const notifications = pgTable('notifications', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  type: text('type').notNull(),
+  title: text('title').notNull(),
+  body: text('body').notNull(),
+  isRead: boolean('is_read').default(false).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const notificationPreferences = pgTable('notification_preferences', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  emailFollows: boolean('email_follows').default(true).notNull(),
+  emailComments: boolean('email_comments').default(true).notNull(),
+  emailCampaigns: boolean('email_campaigns').default(true).notNull(),
+  pushMessages: boolean('push_messages').default(true).notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const reports = pgTable('reports', {
+  id: serial('id').primaryKey(),
+  reporterId: integer('reporter_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  targetType: text('target_type').notNull(), // post | user | collaboration | dispute
+  targetId: integer('target_id').notNull(),
+  reason: text('reason').notNull(),
+  status: text('status').default('open').notNull(), // open | resolved | dismissed
+  resolutionNotes: text('resolution_notes').default('').notNull(),
+  resolvedByUserId: integer('resolved_by_user_id').references(() => users.id),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const platformSettings = pgTable('platform_settings', {
+  id: serial('id').primaryKey(),
+  key: text('key').notNull().unique(),
+  value: text('value').notNull(),
+  description: text('description').default('').notNull(),
+  updatedByUserId: integer('updated_by_user_id').references(() => users.id),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const auditLogs = pgTable('audit_logs', {
+  id: serial('id').primaryKey(),
+  actorUserId: integer('actor_user_id').references(() => users.id),
+  action: text('action').notNull(),
+  entityType: text('entity_type').notNull(),
+  entityId: text('entity_id').notNull(),
+  details: jsonb('details').$type<Record<string, unknown>>().default({}).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// ==========================================
+// 10. AI CREDITS & USAGE TRACKING
+// ==========================================
+
+export const aiCredits = pgTable('ai_credits', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  balance: integer('balance').default(25).notNull(),
+  monthlyUsed: integer('monthly_used').default(0).notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const aiRequests = pgTable('ai_requests', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  feature: text('feature').notNull(), // stylist_chat | outfit_generate | outfit_analyze | visual_search | virtual_tryon
+  creditsSpent: integer('credits_spent').default(1).notNull(),
+  promptSummary: text('prompt_summary').notNull(),
+  responseJson: jsonb('response_json').$type<Record<string, unknown>>().default({}).notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});

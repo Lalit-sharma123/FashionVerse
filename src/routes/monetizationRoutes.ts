@@ -1,0 +1,616 @@
+import { Router } from 'express';
+import { and, desc, eq, or, sql } from 'drizzle-orm';
+import { createHmac, timingSafeEqual } from 'crypto';
+import { db } from '../db/index.ts';
+import {
+  aiCredits,
+  bookings,
+  conversationMembers,
+  conversations,
+  ledgerEntries,
+  messages,
+  notifications,
+  payoutRequests,
+  platformSettings,
+  stylingServices,
+  stylists,
+  subscriptionPlans,
+  subscriptions,
+  users,
+} from '../db/schema.ts';
+import { optionalAuth, requireAuth, type AuthRequest } from '../middleware/auth.ts';
+import { ensureSeeded } from '../services/seedService.ts';
+import {
+  getLedgerBalance,
+  getOrCreateLedgerAccount,
+  recordBalancedLedgerTransfer,
+} from '../services/ledgerService.ts';
+
+export const monetizationRouter = Router();
+
+// --- SUBSCRIPTIONS & PLANS ---
+
+monetizationRouter.get('/subscriptions/plans', async (_req, res) => {
+  try {
+    await ensureSeeded();
+    const plans = await db
+      .select()
+      .from(subscriptionPlans)
+      .where(eq(subscriptionPlans.isActive, true))
+      .orderBy(subscriptionPlans.monthlyPriceInr);
+    res.json({ plans });
+  } catch (err) {
+    console.error('Plans fetch error:', err);
+    res.status(500).json({ error: 'Failed to load subscription plans.' });
+  }
+});
+
+monetizationRouter.post('/subscriptions/checkout', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const { planSlug, billingCycle } = req.body ?? {};
+    const cycle = billingCycle === 'yearly' ? 'yearly' : 'monthly';
+
+    const [plan] = await db
+      .select()
+      .from(subscriptionPlans)
+      .where(eq(subscriptionPlans.slug, String(planSlug)))
+      .limit(1);
+
+    if (!plan) {
+      res.status(404).json({ error: 'Subscription plan not found.' });
+      return;
+    }
+
+    const amountInr = cycle === 'yearly' ? plan.yearlyPriceInr : plan.monthlyPriceInr;
+    const periodDays = cycle === 'yearly' ? 365 : 30;
+    const periodEnd = new Date(Date.now() + periodDays * 24 * 60 * 60 * 1000);
+
+    const [sub] = await db
+      .insert(subscriptions)
+      .values({
+        userId: user.id,
+        planId: plan.id,
+        billingCycle: cycle,
+        status: 'active',
+        currentPeriodEnd: periodEnd,
+      })
+      .returning();
+
+    // Update monthly AI credits allocation
+    await db
+      .insert(aiCredits)
+      .values({ userId: user.id, balance: plan.aiCreditsMonthly, monthlyUsed: 0 })
+      .onConflictDoUpdate({
+        target: aiCredits.userId,
+        set: { balance: plan.aiCreditsMonthly, updatedAt: new Date() },
+      });
+
+    if (amountInr > 0) {
+      const userBilling = await getOrCreateLedgerAccount(user.id, 'brand_billing');
+      const platformRev = await getOrCreateLedgerAccount(null, 'platform_revenue');
+      await recordBalancedLedgerTransfer({
+        debitAccountId: userBilling.id,
+        creditAccountId: platformRev.id,
+        amountInr,
+        referenceType: 'subscription',
+        referenceId: String(sub.id),
+        description: `${plan.name} (${cycle}) Subscription`,
+        idempotencyKey: `sub_${sub.id}`,
+      });
+    }
+
+    res.status(201).json({ subscription: sub, plan });
+  } catch (err) {
+    console.error('Subscription checkout error:', err);
+    res.status(500).json({ error: 'Failed to process subscription checkout.' });
+  }
+});
+
+// Signed Payment Webhook Verification (Razorpay-compatible HMAC-SHA256)
+monetizationRouter.post('/payments/webhook', async (req, res) => {
+  try {
+    const signature = String(req.headers['x-razorpay-signature'] || '');
+    const secret = process.env.PAYMENT_WEBHOOK_SECRET || 'whsec_fashionverse_dev_secret';
+    const rawBody = JSON.stringify(req.body ?? {});
+    const expected = createHmac('sha256', secret).update(rawBody).digest('hex');
+
+    if (
+      !signature ||
+      signature.length !== expected.length ||
+      !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+    ) {
+      res.status(401).json({ error: 'Invalid payment webhook signature.' });
+      return;
+    }
+
+    res.json({ verified: true, event: req.body?.event ?? 'payment.captured' });
+  } catch (err) {
+    console.error('Webhook verification error:', err);
+    res.status(500).json({ error: 'Webhook processing failed.' });
+  }
+});
+
+// --- CREATOR & STYLIST EARNINGS + PAYOUTS (LEDGER-BACKED) ---
+
+monetizationRouter.get('/earnings', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const creatorAcc = await getOrCreateLedgerAccount(user.id, 'creator_payable');
+    const stylistAcc = await getOrCreateLedgerAccount(user.id, 'stylist_payable');
+
+    const creatorBalance = await getLedgerBalance(creatorAcc.id);
+    const stylistBalance = await getLedgerBalance(stylistAcc.id);
+    const availableBalanceInr = creatorBalance + stylistBalance;
+
+    const entries = await db
+      .select()
+      .from(ledgerEntries)
+      .where(
+        or(eq(ledgerEntries.accountId, creatorAcc.id), eq(ledgerEntries.accountId, stylistAcc.id)),
+      )
+      .orderBy(desc(ledgerEntries.createdAt))
+      .limit(40);
+
+    const payouts = await db
+      .select()
+      .from(payoutRequests)
+      .where(eq(payoutRequests.userId, user.id))
+      .orderBy(desc(payoutRequests.createdAt));
+
+    const pendingPayoutTotal = payouts
+      .filter((p) => p.status === 'pending' || p.status === 'approved')
+      .reduce((acc, p) => acc + p.amountInr, 0);
+
+    res.json({
+      availableBalanceInr,
+      withdrawableInr: Math.max(0, availableBalanceInr - pendingPayoutTotal),
+      pendingPayoutInr: pendingPayoutTotal,
+      ledgerEntries: entries,
+      payoutRequests: payouts,
+    });
+  } catch (err) {
+    console.error('Earnings fetch error:', err);
+    res.status(500).json({ error: 'Failed to load earnings ledger.' });
+  }
+});
+
+monetizationRouter.post('/payouts/request', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const amountInr = Number(req.body?.amountInr);
+    const payoutMethod = String(req.body?.payoutMethod || '').trim();
+
+    if (!Number.isFinite(amountInr) || amountInr < 100 || !payoutMethod) {
+      res.status(400).json({ error: 'Minimum payout is ₹100 with a valid UPI or bank reference.' });
+      return;
+    }
+
+    const creatorAcc = await getOrCreateLedgerAccount(user.id, 'creator_payable');
+    const stylistAcc = await getOrCreateLedgerAccount(user.id, 'stylist_payable');
+    const totalBalance = (await getLedgerBalance(creatorAcc.id)) + (await getLedgerBalance(stylistAcc.id));
+
+    const existingPending = await db
+      .select()
+      .from(payoutRequests)
+      .where(and(eq(payoutRequests.userId, user.id), eq(payoutRequests.status, 'pending')));
+    const reserved = existingPending.reduce((s, p) => s + p.amountInr, 0);
+
+    if (amountInr > totalBalance - reserved) {
+      res.status(400).json({ error: 'Requested payout exceeds your available withdrawable ledger balance.' });
+      return;
+    }
+
+    const [created] = await db
+      .insert(payoutRequests)
+      .values({
+        userId: user.id,
+        amountInr,
+        payoutMethod: payoutMethod.slice(0, 120),
+        status: 'pending',
+      })
+      .returning();
+
+    res.status(201).json({ payoutRequest: created });
+  } catch (err) {
+    console.error('Payout request error:', err);
+    res.status(500).json({ error: 'Failed to submit payout request.' });
+  }
+});
+
+// --- STYLIST MARKETPLACE & BOOKINGS ---
+
+monetizationRouter.get('/stylists', async (_req, res) => {
+  try {
+    await ensureSeeded();
+    const stylistRows = await db
+      .select({
+        id: stylists.id,
+        userId: stylists.userId,
+        displayName: users.displayName,
+        username: users.username,
+        avatarUrl: users.avatarUrl,
+        location: users.location,
+        specialty: stylists.specialty,
+        experienceYears: stylists.experienceYears,
+        bio: stylists.bio,
+        hourlyRateInr: stylists.hourlyRateInr,
+        ratingAvg: stylists.ratingAvg,
+        reviewsCount: stylists.reviewsCount,
+        isVerified: stylists.isVerified,
+      })
+      .from(stylists)
+      .innerJoin(users, eq(stylists.userId, users.id));
+
+    const services = await db.select().from(stylingServices);
+
+    res.json({
+      stylists: stylistRows.map((s) => ({
+        ...s,
+        services: services.filter((srv) => srv.stylistId === s.id),
+      })),
+    });
+  } catch (err) {
+    console.error('Stylists fetch error:', err);
+    res.status(500).json({ error: 'Failed to load stylists.' });
+  }
+});
+
+monetizationRouter.post('/stylists/services', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const { title, description, durationMinutes, priceInr, deliveryMode } = req.body ?? {};
+    let [stylist] = await db.select().from(stylists).where(eq(stylists.userId, user.id)).limit(1);
+
+    if (!stylist) {
+      [stylist] = await db
+        .insert(stylists)
+        .values({
+          userId: user.id,
+          specialty: 'Personal Editorial Styling',
+          bio: user.bio || 'Independent fashion stylist on FashionVerse.',
+          hourlyRateInr: Number(priceInr || 2500),
+        })
+        .returning();
+    }
+
+    const [service] = await db
+      .insert(stylingServices)
+      .values({
+        stylistId: stylist.id,
+        title: String(title).slice(0, 120),
+        description: String(description || '').slice(0, 500),
+        durationMinutes: Number(durationMinutes || 60),
+        priceInr: Number(priceInr || 2500),
+        deliveryMode: deliveryMode === 'in_person' ? 'in_person' : 'online',
+      })
+      .returning();
+
+    res.status(201).json({ service });
+  } catch (err) {
+    console.error('Create styling service error:', err);
+    res.status(500).json({ error: 'Failed to create styling service.' });
+  }
+});
+
+monetizationRouter.get('/bookings', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const [myStylist] = await db.select().from(stylists).where(eq(stylists.userId, user.id)).limit(1);
+
+    const rows = await db
+      .select({
+        id: bookings.id,
+        serviceId: bookings.serviceId,
+        serviceTitle: stylingServices.title,
+        stylistId: bookings.stylistId,
+        clientUserId: bookings.clientUserId,
+        clientName: users.displayName,
+        scheduledSlot: bookings.scheduledSlot,
+        notes: bookings.notes,
+        amountInr: bookings.amountInr,
+        platformFeePct: bookings.platformFeePct,
+        status: bookings.status,
+        reviewRating: bookings.reviewRating,
+        reviewText: bookings.reviewText,
+        createdAt: bookings.createdAt,
+      })
+      .from(bookings)
+      .innerJoin(stylingServices, eq(bookings.serviceId, stylingServices.id))
+      .innerJoin(users, eq(bookings.clientUserId, users.id))
+      .orderBy(desc(bookings.createdAt));
+
+    const mine = rows.filter(
+      (b) => b.clientUserId === user.id || (myStylist && b.stylistId === myStylist.id),
+    );
+    res.json({ bookings: mine });
+  } catch (err) {
+    console.error('Bookings fetch error:', err);
+    res.status(500).json({ error: 'Failed to load bookings.' });
+  }
+});
+
+monetizationRouter.post('/bookings', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const { serviceId, scheduledSlot, notes } = req.body ?? {};
+    const [service] = await db
+      .select()
+      .from(stylingServices)
+      .where(eq(stylingServices.id, Number(serviceId)))
+      .limit(1);
+
+    if (!service) {
+      res.status(404).json({ error: 'Styling service not found.' });
+      return;
+    }
+
+    const [stylist] = await db.select().from(stylists).where(eq(stylists.id, service.stylistId)).limit(1);
+    const [feeSetting] = await db
+      .select()
+      .from(platformSettings)
+      .where(eq(platformSettings.key, 'stylist_platform_fee_pct'))
+      .limit(1);
+    const feePct = feeSetting ? Number(feeSetting.value) : 15;
+
+    const [created] = await db
+      .insert(bookings)
+      .values({
+        serviceId: service.id,
+        stylistId: service.stylistId,
+        clientUserId: user.id,
+        scheduledSlot: String(scheduledSlot || 'Tomorrow, 4:00 PM IST'),
+        notes: String(notes || '').slice(0, 400),
+        amountInr: service.priceInr,
+        platformFeePct: feePct,
+        status: 'confirmed',
+      })
+      .returning();
+
+    // Escrow client payment
+    const clientBilling = await getOrCreateLedgerAccount(user.id, 'brand_billing');
+    const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow');
+    await recordBalancedLedgerTransfer({
+      debitAccountId: clientBilling.id,
+      creditAccountId: escrowAcc.id,
+      amountInr: service.priceInr,
+      referenceType: 'booking',
+      referenceId: String(created.id),
+      description: `Stylist Consultation Escrow: ${service.title}`,
+      idempotencyKey: `booking_escrow_${created.id}`,
+    });
+
+    if (stylist) {
+      await db.insert(notifications).values({
+        userId: stylist.userId,
+        type: 'booking',
+        title: 'New Styling Consultation Booked',
+        body: `${user.displayName} booked "${service.title}" for ${created.scheduledSlot}.`,
+      });
+    }
+
+    res.status(201).json({ booking: created });
+  } catch (err) {
+    console.error('Create booking error:', err);
+    res.status(500).json({ error: 'Failed to create booking.' });
+  }
+});
+
+monetizationRouter.post('/bookings/:id/complete', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const bookingId = Number(req.params.id);
+    const { reviewRating, reviewText } = req.body ?? {};
+    const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+    if (!booking) {
+      res.status(404).json({ error: 'Booking not found.' });
+      return;
+    }
+
+    const [stylist] = await db.select().from(stylists).where(eq(stylists.id, booking.stylistId)).limit(1);
+    if (!stylist) {
+      res.status(404).json({ error: 'Stylist not found.' });
+      return;
+    }
+
+    if (booking.status !== 'completed') {
+      const platformFeeInr = Math.round((booking.amountInr * booking.platformFeePct) / 100);
+      const stylistShareInr = booking.amountInr - platformFeeInr;
+
+      const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow');
+      const stylistAcc = await getOrCreateLedgerAccount(stylist.userId, 'stylist_payable');
+      const platformAcc = await getOrCreateLedgerAccount(null, 'platform_revenue');
+
+      await recordBalancedLedgerTransfer({
+        debitAccountId: escrowAcc.id,
+        creditAccountId: stylistAcc.id,
+        amountInr: stylistShareInr,
+        referenceType: 'booking',
+        referenceId: String(booking.id),
+        description: `Stylist Session Payout (Booking #${booking.id})`,
+        idempotencyKey: `booking_stylist_${booking.id}`,
+      });
+
+      if (platformFeeInr > 0) {
+        await recordBalancedLedgerTransfer({
+          debitAccountId: escrowAcc.id,
+          creditAccountId: platformAcc.id,
+          amountInr: platformFeeInr,
+          referenceType: 'booking',
+          referenceId: String(booking.id),
+          description: `Platform Stylist Commission (${booking.platformFeePct}%)`,
+          idempotencyKey: `booking_fee_${booking.id}`,
+        });
+      }
+    }
+
+    const [updated] = await db
+      .update(bookings)
+      .set({
+        status: 'completed',
+        reviewRating: reviewRating ? Number(reviewRating) : booking.reviewRating,
+        reviewText: reviewText ? String(reviewText).slice(0, 400) : booking.reviewText,
+      })
+      .where(eq(bookings.id, bookingId))
+      .returning();
+
+    if (reviewRating) {
+      await db
+        .update(stylists)
+        .set({ reviewsCount: sql`${stylists.reviewsCount} + 1` })
+        .where(eq(stylists.id, stylist.id));
+    }
+
+    res.json({ booking: updated });
+  } catch (err) {
+    console.error('Complete booking error:', err);
+    res.status(500).json({ error: 'Failed to complete booking.' });
+  }
+});
+
+// --- REAL-TIME / DIRECT MESSAGING ---
+
+monetizationRouter.get('/messages/conversations', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const memberships = await db
+      .select({ conversationId: conversationMembers.conversationId })
+      .from(conversationMembers)
+      .where(eq(conversationMembers.userId, user.id));
+
+    const convIds = memberships.map((m) => m.conversationId);
+    const allUsers = await db
+      .select({
+        id: users.id,
+        username: users.username,
+        displayName: users.displayName,
+        avatarUrl: users.avatarUrl,
+        role: users.role,
+      })
+      .from(users)
+      .limit(30);
+
+    if (convIds.length === 0) {
+      res.json({ conversations: [], directory: allUsers.filter((u) => u.id !== user.id) });
+      return;
+    }
+
+    const convRows = await db.select().from(conversations).orderBy(desc(conversations.createdAt));
+    const mine = convRows.filter((c) => convIds.includes(c.id));
+
+    res.json({
+      conversations: mine,
+      directory: allUsers.filter((u) => u.id !== user.id),
+    });
+  } catch (err) {
+    console.error('Conversations fetch error:', err);
+    res.status(500).json({ error: 'Failed to load conversations.' });
+  }
+});
+
+monetizationRouter.post('/messages/conversations', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const recipientUserId = Number(req.body?.recipientUserId);
+    const title = String(req.body?.title || '');
+    if (!recipientUserId) {
+      res.status(400).json({ error: 'Recipient user ID is required.' });
+      return;
+    }
+
+    const [recipient] = await db.select().from(users).where(eq(users.id, recipientUserId)).limit(1);
+    if (!recipient) {
+      res.status(404).json({ error: 'Recipient not found.' });
+      return;
+    }
+
+    const [conv] = await db
+      .insert(conversations)
+      .values({
+        title: title || `${user.displayName} & ${recipient.displayName}`,
+        isGroup: false,
+      })
+      .returning();
+
+    await db.insert(conversationMembers).values([
+      { conversationId: conv.id, userId: user.id },
+      { conversationId: conv.id, userId: recipient.id },
+    ]);
+
+    res.status(201).json({ conversation: conv });
+  } catch (err) {
+    console.error('Create conversation error:', err);
+    res.status(500).json({ error: 'Failed to start conversation.' });
+  }
+});
+
+monetizationRouter.get('/messages/:conversationId', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const conversationId = Number(req.params.conversationId);
+    const [member] = await db
+      .select()
+      .from(conversationMembers)
+      .where(
+        and(
+          eq(conversationMembers.conversationId, conversationId),
+          eq(conversationMembers.userId, req.dbUser!.id),
+        ),
+      )
+      .limit(1);
+
+    if (!member) {
+      res.status(403).json({ error: 'Access denied to this conversation.' });
+      return;
+    }
+
+    const msgs = await db
+      .select({
+        id: messages.id,
+        senderId: messages.senderId,
+        senderName: users.displayName,
+        content: messages.content,
+        createdAt: messages.createdAt,
+      })
+      .from(messages)
+      .innerJoin(users, eq(messages.senderId, users.id))
+      .where(eq(messages.conversationId, conversationId))
+      .orderBy(messages.createdAt);
+
+    res.json({ messages: msgs });
+  } catch (err) {
+    console.error('Messages fetch error:', err);
+    res.status(500).json({ error: 'Failed to load messages.' });
+  }
+});
+
+monetizationRouter.post('/messages/:conversationId', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const conversationId = Number(req.params.conversationId);
+    const content = String(req.body?.content || '').trim();
+    if (!content) {
+      res.status(400).json({ error: 'Message content cannot be empty.' });
+      return;
+    }
+
+    const [created] = await db
+      .insert(messages)
+      .values({
+        conversationId,
+        senderId: req.dbUser!.id,
+        content: content.slice(0, 1000),
+      })
+      .returning();
+
+    res.status(201).json({
+      message: {
+        ...created,
+        senderName: req.dbUser!.displayName,
+      },
+    });
+  } catch (err) {
+    console.error('Send message error:', err);
+    res.status(500).json({ error: 'Failed to send message.' });
+  }
+});
+
+// Public alias for optional browsing
+export { optionalAuth };
