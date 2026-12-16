@@ -47,21 +47,33 @@ export function AccountModal({
   // Plans & Saved
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
-  const [bookmarks, setBookmarks] = useState<
-    Array<{ id: number; title: string; category: string; authorDisplayName: string }>
+  const [subHistory, setSubHistory] = useState<
+    Array<{ id: number; planName: string; billingCycle: string; status: string; createdAt: string }>
   >([]);
+  const [invoices, setInvoices] = useState<
+    Array<{ id: number; description: string; amountInr: number; direction: string; createdAt: string }>
+  >([]);
+  const [bookmarks, setBookmarks] = useState<
+    Array<{ id: number; title: string; category: string; authorDisplayName: string; collectionName?: string }>
+  >([]);
+  const [bookmarkCollections, setBookmarkCollections] = useState<string[]>([]);
+  const [selectedCollection, setSelectedCollection] = useState('All');
 
-  // Notification prefs & blocked users & deactivate confirmation
+  // Notification prefs, sessions, blocked users & deactivate/delete confirmation
   const [notifPrefs, setNotifPrefs] = useState({
     emailFollows: true,
     emailComments: true,
     emailCampaigns: true,
     pushMessages: true,
   });
+  const [sessions, setSessions] = useState<
+    Array<{ id: number; userAgent: string; ipHint: string; lastActiveAt: string }>
+  >([]);
   const [blockedUsers, setBlockedUsers] = useState<
     Array<{ id: number; username: string; displayName: string; avatarUrl: string }>
   >([]);
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
 
   const [feedback, setFeedback] = useState('');
 
@@ -74,6 +86,24 @@ export function AccountModal({
     setPrivacyPrivate(currentUser.privacyPrivate);
   }, [currentUser]);
 
+  const loadBookmarks = async (collection = selectedCollection) => {
+    const res = await authFetch(`/api/v1/bookmarks?collection=${encodeURIComponent(collection)}`);
+    const d = await res.json();
+    if (res.ok) {
+      setBookmarks(d.bookmarks || []);
+      setBookmarkCollections(d.collections || []);
+    }
+  };
+
+  const loadBillingHistory = async () => {
+    const res = await authFetch('/api/v1/subscriptions/history');
+    const d = await res.json();
+    if (res.ok) {
+      setSubHistory(d.subscriptions || []);
+      setInvoices(d.invoices || []);
+    }
+  };
+
   useEffect(() => {
     if (!open) return;
     fetch('/api/v1/subscriptions/plans')
@@ -81,10 +111,8 @@ export function AccountModal({
       .then((d) => setPlans(d.plans || []))
       .catch(() => {});
 
-    authFetch('/api/v1/bookmarks')
-      .then((r) => r.json())
-      .then((d) => setBookmarks(d.bookmarks || []))
-      .catch(() => {});
+    void loadBookmarks('All');
+    void loadBillingHistory();
 
     authFetch('/api/v1/auth/me/notification-preferences')
       .then((r) => r.json())
@@ -98,6 +126,11 @@ export function AccountModal({
           });
         }
       })
+      .catch(() => {});
+
+    authFetch('/api/v1/auth/me/sessions')
+      .then((r) => r.json())
+      .then((d) => setSessions(d.sessions || []))
       .catch(() => {});
 
     authFetch('/api/v1/auth/me/blocked')
@@ -166,6 +199,17 @@ export function AccountModal({
     }
   };
 
+  const handleDeleteAccount = async () => {
+    const res = await authFetch('/api/v1/auth/me', {
+      method: 'DELETE',
+      body: JSON.stringify({ confirmDelete: true }),
+    });
+    if (res.ok) {
+      setConfirmDeleteAccount(false);
+      onSignOut();
+    }
+  };
+
   const handleApplyVerification = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await authFetch('/api/v1/auth/verifications', {
@@ -187,7 +231,20 @@ export function AccountModal({
     });
     if (res.ok) {
       setFeedback(`Subscribed to ${planSlug} (${billingCycle}).`);
+      await loadBillingHistory();
       await onRefreshAccount();
+    }
+  };
+
+  const handleCancelSubscription = async () => {
+    const res = await authFetch('/api/v1/subscriptions/cancel', { method: 'POST' });
+    const data = await res.json();
+    if (res.ok) {
+      setFeedback('Active subscription cancelled.');
+      await loadBillingHistory();
+      await onRefreshAccount();
+    } else {
+      setFeedback(data.error || 'No active subscription to cancel.');
     }
   };
 
@@ -398,13 +455,24 @@ export function AccountModal({
 
         {tab === 'plans' && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <p className="text-xs text-[#6E6963] dark:text-zinc-400">
-                Current Plan:{' '}
-                <span className="font-semibold text-[#141312] dark:text-white">
-                  {currentSubscription.planName}
-                </span>
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <p className="text-xs text-[#6E6963] dark:text-zinc-400">
+                  Current Plan:{' '}
+                  <span className="font-semibold text-[#141312] dark:text-white">
+                    {currentSubscription.planName}
+                  </span>
+                </p>
+                {currentSubscription.planSlug !== 'free' && (
+                  <button
+                    type="button"
+                    onClick={handleCancelSubscription}
+                    className="text-xs text-red-600 dark:text-red-400 hover:underline"
+                  >
+                    Cancel Plan
+                  </button>
+                )}
+              </div>
               <div className="inline-flex p-1 bg-[#EFEAE2] dark:bg-zinc-900 rounded-md text-xs">
                 <button
                   type="button"
@@ -462,11 +530,57 @@ export function AccountModal({
                 );
               })}
             </div>
+
+            {(subHistory.length > 0 || invoices.length > 0) && (
+              <div className="pt-3 border-t border-[#EFEAE2] dark:border-zinc-800 space-y-2 text-xs">
+                <h4 className="font-semibold text-sm">Billing &amp; Subscription History</h4>
+                {subHistory.map((s) => (
+                  <div key={s.id} className="flex justify-between py-1 border-b border-[#EFEAE2] dark:border-zinc-900">
+                    <span>
+                      {s.planName} ({s.billingCycle}) — {s.status}
+                    </span>
+                    <span className="text-[#6E6963]">
+                      {new Date(s.createdAt).toLocaleDateString('en-IN')}
+                    </span>
+                  </div>
+                ))}
+                {invoices.map((inv) => (
+                  <div key={inv.id} className="flex justify-between py-1 text-[#57524C] dark:text-zinc-400">
+                    <span>{inv.description}</span>
+                    <span className="font-mono tabular-nums">
+                      ₹{inv.amountInr.toLocaleString('en-IN')} ({inv.direction})
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         {tab === 'saved' && (
           <div className="space-y-3">
+            {bookmarkCollections.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {['All', ...bookmarkCollections].map((col) => (
+                  <button
+                    key={col}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCollection(col);
+                      void loadBookmarks(col);
+                    }}
+                    className={`px-2.5 py-1 text-xs rounded border ${
+                      selectedCollection === col
+                        ? 'border-violet-700 bg-violet-700 text-white'
+                        : 'border-[#E7E2DA] dark:border-zinc-800'
+                    }`}
+                  >
+                    {col}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {bookmarks.length === 0 ? (
               <p className="text-xs text-[#6E6963] dark:text-zinc-400 py-6 text-center">
                 No saved looks yet. Bookmark looks from the Feed to build your collections.
@@ -475,10 +589,17 @@ export function AccountModal({
               bookmarks.map((b) => (
                 <div
                   key={b.id}
-                  className="p-3 border border-[#E7E2DA] dark:border-zinc-800 rounded-md flex justify-between text-xs"
+                  className="p-3 border border-[#E7E2DA] dark:border-zinc-800 rounded-md flex justify-between text-xs gap-2"
                 >
-                  <span className="font-medium">{b.title}</span>
-                  <span className="text-[#6E6963]">
+                  <div>
+                    <span className="font-medium block">{b.title}</span>
+                    {b.collectionName && (
+                      <span className="text-[11px] text-violet-700 dark:text-violet-400">
+                        Collection: {b.collectionName}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[#6E6963] shrink-0">
                     {b.category} · {b.authorDisplayName}
                   </span>
                 </div>
@@ -570,6 +691,25 @@ export function AccountModal({
               )}
             </div>
 
+            <div className="p-4 border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2.5">
+              <h4 className="font-semibold text-sm">Active Sessions &amp; Login History</h4>
+              {sessions.length === 0 ? (
+                <p className="text-[#6E6963] dark:text-zinc-400">Current session active.</p>
+              ) : (
+                sessions.map((s) => (
+                  <div
+                    key={s.id}
+                    className="flex items-center justify-between gap-2 py-1.5 border-b border-[#EFEAE2] dark:border-zinc-900 last:border-none"
+                  >
+                    <span className="truncate text-[#57524C] dark:text-zinc-300">{s.userAgent}</span>
+                    <span className="font-mono text-[11px] text-[#6E6963] shrink-0">
+                      {s.ipHint} · {new Date(s.lastActiveAt).toLocaleDateString('en-IN')}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+
             <div className="p-4 border border-red-200 dark:border-red-900/50 rounded-lg space-y-2">
               <h4 className="font-semibold text-sm text-red-700 dark:text-red-400">
                 Account Deactivation
@@ -600,6 +740,41 @@ export function AccountModal({
                     className="px-3 py-1.5 border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
                   >
                     Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border border-red-300 dark:border-red-900 rounded-lg space-y-2 bg-red-50/40 dark:bg-red-950/20">
+              <h4 className="font-semibold text-sm text-red-800 dark:text-red-300">
+                Permanent Account Deletion
+              </h4>
+              <p className="text-[#6E6963] dark:text-zinc-400">
+                Permanently erase your FashionVerse profile, saved wardrobe items, and lookbooks.
+              </p>
+              {!confirmDeleteAccount ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteAccount(true)}
+                  className="px-3.5 py-1.5 border border-red-600 text-red-700 dark:text-red-300 rounded-md"
+                >
+                  Delete Account Permanently
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDeleteAccount}
+                    className="px-3.5 py-1.5 bg-red-700 text-white rounded-md font-medium"
+                  >
+                    Confirm Permanent Deletion
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteAccount(false)}
+                    className="px-3 py-1.5 border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
+                  >
+                    Keep Account
                   </button>
                 </div>
               )}

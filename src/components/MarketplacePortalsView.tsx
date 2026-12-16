@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Briefcase,
   CalendarCheck,
   CheckCircle2,
+  Download,
   MessageSquare,
+  Search,
   Send,
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
 import { authFetch, optionalAuthFetch } from '../lib/firebase.ts';
-import type { CampaignItem, UserProfile } from '../types/fashionverse.ts';
+import type { BrandItem, CampaignItem, Product, UserProfile } from '../types/fashionverse.ts';
 import { CommunityBattlesView } from './CommunityBattlesView.tsx';
 
 interface MarketplacePortalsViewProps {
@@ -122,7 +125,34 @@ export function MarketplacePortalsView({
   const [applyPitch, setApplyPitch] = useState('');
   const [applyRate, setApplyRate] = useState('18000');
 
-  // Brand Creation & Campaign Creation
+  const [invitations, setInvitations] = useState<
+    Array<{
+      id: number;
+      campaignId: number;
+      campaignTitle: string;
+      brandId: number;
+      brandName: string;
+      creatorId: number;
+      creatorName: string;
+      creatorUsername: string;
+      message: string;
+      offeredRateInr: number;
+      status: string;
+    }>
+  >([]);
+  const [disputeCollabId, setDisputeCollabId] = useState<number | null>(null);
+  const [disputeReason, setDisputeReason] = useState('');
+
+  // Brand Creation, Invite & Inventory
+  const [brandsList, setBrandsList] = useState<BrandItem[]>([]);
+  const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
+  const [creatorsList, setCreatorsList] = useState<
+    Array<{ userId: number; displayName: string; username: string }>
+  >([]);
+  const [inviteCampaignId, setInviteCampaignId] = useState<number>(0);
+  const [inviteCreatorId, setInviteCreatorId] = useState<number>(0);
+  const [inviteRate, setInviteRate] = useState('20000');
+  const [inviteMessage, setInviteMessage] = useState('');
   const [brandName, setBrandName] = useState('');
   const [brandDesc, setBrandDesc] = useState('');
   const [campTitle, setCampTitle] = useState('');
@@ -174,9 +204,19 @@ export function MarketplacePortalsView({
   >([]);
   const [activeConvId, setActiveConvId] = useState<number>(0);
   const [messagesList, setMessagesList] = useState<
-    Array<{ id: number; senderName: string; content: string; createdAt: string }>
+    Array<{
+      id: number;
+      senderName: string;
+      content: string;
+      createdAt: string;
+      sharedPost?: { id: number; title: string; imageUrl: string } | null;
+      sharedProduct?: { id: number; name: string; priceInr: number; imageUrl: string } | null;
+    }>
   >([]);
   const [msgText, setMsgText] = useState('');
+  const [msgSearch, setMsgSearch] = useState('');
+  const [sharePosts, setSharePosts] = useState<Array<{ id: number; title: string }>>([]);
+  const [shareSelection, setShareSelection] = useState('');
   const [notificationsList, setNotificationsList] = useState<
     Array<{ id: number; title: string; body: string; isRead: boolean; createdAt: string }>
   >([]);
@@ -187,6 +227,7 @@ export function MarketplacePortalsView({
     revenueBySource: Record<string, number>;
   } | null>(null);
   const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
+  const [adminUserSearch, setAdminUserSearch] = useState('');
   const [adminVerifs, setAdminVerifs] = useState<
     Array<{
       id: number;
@@ -200,6 +241,19 @@ export function MarketplacePortalsView({
   const [adminReports, setAdminReports] = useState<
     Array<{ id: number; targetType: string; targetId: number; reason: string; status: string }>
   >([]);
+  const [adminDisputes, setAdminDisputes] = useState<
+    Array<{
+      id: number;
+      collaborationId: number;
+      reason: string;
+      status: string;
+      outcome: string | null;
+      campaignTitle: string;
+      brandName: string;
+      agreedAmountInr: number;
+      raisedByName: string;
+    }>
+  >([]);
   const [adminPayouts, setAdminPayouts] = useState<
     Array<{
       id: number;
@@ -212,23 +266,44 @@ export function MarketplacePortalsView({
   const [platformSettings, setPlatformSettings] = useState<
     Array<{ key: string; value: string; description: string }>
   >([]);
+  const [adminAuditLogs, setAdminAuditLogs] = useState<
+    Array<{ id: number; action: string; entityType: string; entityId: string; createdAt: string }>
+  >([]);
 
   const loadAll = async () => {
     setErrorMsg('');
-    const [campRes, stylRes] = await Promise.all([
+    const [campRes, stylRes, brandRes, prodRes, creRes, feedRes] = await Promise.all([
       optionalAuthFetch('/api/v1/campaigns'),
       fetch('/api/v1/stylists'),
+      optionalAuthFetch('/api/v1/brands'),
+      optionalAuthFetch('/api/v1/products'),
+      optionalAuthFetch('/api/v1/creators'),
+      optionalAuthFetch('/api/v1/feed?limit=15'),
     ]);
-    const [cData, sData] = await Promise.all([campRes.json(), stylRes.json()]);
+    const [cData, sData, bData, pData, crData, fData] = await Promise.all([
+      campRes.json(),
+      stylRes.json(),
+      brandRes.json(),
+      prodRes.json(),
+      creRes.json(),
+      feedRes.json(),
+    ]);
     setCampaigns(cData.campaigns || []);
     setStylists(sData.stylists || []);
+    setBrandsList(bData.brands || []);
+    setCatalogProducts(pData.products || []);
+    setCreatorsList(crData.creators || []);
+    setSharePosts((fData.posts || []).map((p: { id: number; title: string }) => ({ id: p.id, title: p.title })));
     if (cData.campaigns?.[0] && !applyCampaignId) setApplyCampaignId(cData.campaigns[0].id);
+    if (cData.campaigns?.[0] && !inviteCampaignId) setInviteCampaignId(cData.campaigns[0].id);
+    if (crData.creators?.[0] && !inviteCreatorId) setInviteCreatorId(crData.creators[0].userId);
 
     if (!currentUser) return;
 
-    const [collabRes, earnRes, affRes, bookRes, convRes, notifRes, cAnaRes, bAnaRes] =
+    const [collabRes, invRes, earnRes, affRes, bookRes, convRes, notifRes, cAnaRes, bAnaRes] =
       await Promise.all([
         authFetch('/api/v1/collaborations'),
+        authFetch('/api/v1/invitations'),
         authFetch('/api/v1/earnings'),
         authFetch('/api/v1/affiliates'),
         authFetch('/api/v1/bookings'),
@@ -237,8 +312,9 @@ export function MarketplacePortalsView({
         authFetch('/api/v1/analytics/creator'),
         authFetch('/api/v1/analytics/brand'),
       ]);
-    const [co, ea, af, bk, cv, nf, ca, ba] = await Promise.all([
+    const [co, inv, ea, af, bk, cv, nf, ca, ba] = await Promise.all([
       collabRes.json(),
+      invRes.json(),
       earnRes.json(),
       affRes.json(),
       bookRes.json(),
@@ -249,6 +325,7 @@ export function MarketplacePortalsView({
     ]);
     setCollaborations(co.collaborations || []);
     setApplications(co.applications || []);
+    setInvitations(inv.invitations || []);
     setEarnings(ea);
     setAffiliateLinks(af.links || []);
     setBookings(bk.bookings || []);
@@ -259,14 +336,16 @@ export function MarketplacePortalsView({
     if (bAnaRes.ok) setBrandAnalytics(ba);
 
     if (currentUser.role === 'admin' || currentUser.role === 'moderator') {
-      const [ov, vr, rp] = await Promise.all([
+      const [ov, vr, rp, dp] = await Promise.all([
         authFetch('/api/v1/admin/overview'),
         authFetch('/api/v1/admin/verifications'),
         authFetch('/api/v1/admin/reports'),
+        authFetch('/api/v1/admin/disputes'),
       ]);
       if (ov.ok) setAdminOverview(await ov.json());
       if (vr.ok) setAdminVerifs((await vr.json()).verifications || []);
       if (rp.ok) setAdminReports((await rp.json()).reports || []);
+      if (dp.ok) setAdminDisputes((await dp.json()).disputes || []);
 
       if (currentUser.role === 'admin') {
         const [us, py, st] = await Promise.all([
@@ -276,7 +355,11 @@ export function MarketplacePortalsView({
         ]);
         if (us.ok) setAdminUsers((await us.json()).users || []);
         if (py.ok) setAdminPayouts((await py.json()).payouts || []);
-        if (st.ok) setPlatformSettings((await st.json()).settings || []);
+        if (st.ok) {
+          const stData = await st.json();
+          setPlatformSettings(stData.settings || []);
+          setAdminAuditLogs(stData.auditLogs || []);
+        }
       }
     }
   };
@@ -298,9 +381,10 @@ export function MarketplacePortalsView({
     }
   }, [initialMessageRecipientId, currentUser?.id]);
 
-  const loadMessages = async (convId: number) => {
+  const loadMessages = async (convId: number, queryOverride?: string) => {
     setActiveConvId(convId);
-    const res = await authFetch(`/api/v1/messages/${convId}`);
+    const q = queryOverride !== undefined ? queryOverride : msgSearch;
+    const res = await authFetch(`/api/v1/messages/${convId}?q=${encodeURIComponent(q)}`);
     const data = await res.json();
     if (res.ok) setMessagesList(data.messages || []);
   };
@@ -488,16 +572,130 @@ export function MarketplacePortalsView({
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeConvId || !msgText.trim()) return;
+    if (!activeConvId || (!msgText.trim() && !shareSelection)) return;
+    const [shareKind, shareIdStr] = shareSelection ? shareSelection.split(':') : ['', ''];
     const res = await authFetch(`/api/v1/messages/${activeConvId}`, {
       method: 'POST',
-      body: JSON.stringify({ content: msgText }),
+      body: JSON.stringify({
+        content: msgText,
+        sharedPostId: shareKind === 'post' ? Number(shareIdStr) : undefined,
+        sharedProductId: shareKind === 'product' ? Number(shareIdStr) : undefined,
+      }),
     });
     const data = await res.json();
     if (res.ok && data.message) {
-      setMessagesList((prev) => [...prev, data.message]);
       setMsgText('');
+      setShareSelection('');
+      await loadMessages(activeConvId);
     }
+  };
+
+  const handleRespondInvitation = async (id: number, action: 'accepted' | 'declined') => {
+    setErrorMsg('');
+    const res = await authFetch(`/api/v1/invitations/${id}/respond`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setErrorMsg(data.error || 'Could not respond to invitation.');
+    setStatusMsg(action === 'accepted' ? 'Invitation accepted & escrow funded.' : 'Invitation declined.');
+    await loadAll();
+  };
+
+  const handleInviteCreator = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteCampaignId || !inviteCreatorId) return;
+    setErrorMsg('');
+    const res = await authFetch(`/api/v1/campaigns/${inviteCampaignId}/invite`, {
+      method: 'POST',
+      body: JSON.stringify({
+        creatorId: inviteCreatorId,
+        offeredRateInr: Number(inviteRate),
+        message: inviteMessage,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setErrorMsg(data.error || 'Could not send invitation.');
+    setInviteMessage('');
+    setStatusMsg('Direct campaign invitation sent to creator.');
+    await loadAll();
+  };
+
+  const handleRaiseDispute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!disputeCollabId || !disputeReason.trim()) return;
+    setErrorMsg('');
+    const res = await authFetch(`/api/v1/collaborations/${disputeCollabId}/dispute`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: disputeReason }),
+    });
+    const data = await res.json();
+    if (!res.ok) return setErrorMsg(data.error || 'Could not open dispute.');
+    setDisputeCollabId(null);
+    setDisputeReason('');
+    setStatusMsg('Dispute logged and escalated to Admin Console.');
+    await loadAll();
+  };
+
+  const handleCancelCollaboration = async (collabId: number) => {
+    setErrorMsg('');
+    const res = await authFetch(`/api/v1/collaborations/${collabId}/cancel`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) return setErrorMsg(data.error || 'Could not cancel collaboration.');
+    setStatusMsg('Collaboration cancelled and escrow returned to brand ledger.');
+    await loadAll();
+  };
+
+  const handleToggleProductStock = async (product: Product) => {
+    const res = await authFetch(`/api/v1/products/${product.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ inStock: !product.inStock }),
+    });
+    if (res.ok) {
+      setCatalogProducts((prev) =>
+        prev.map((p) => (p.id === product.id ? { ...p, inStock: !p.inStock } : p)),
+      );
+      setStatusMsg(`Updated stock for "${product.name}".`);
+    }
+  };
+
+  const handleCancelBooking = async (bookingId: number) => {
+    const res = await authFetch(`/api/v1/bookings/${bookingId}/cancel`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) return setErrorMsg(data.error || 'Could not cancel booking.');
+    setStatusMsg('Booking cancelled and escrow refunded.');
+    await loadAll();
+  };
+
+  const handleDownloadMediaKit = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      creator: currentUser
+        ? {
+            displayName: currentUser.displayName,
+            username: currentUser.username,
+            role: currentUser.role,
+            location: currentUser.location,
+          }
+        : null,
+      analytics: creatorAnalytics,
+      earningsSummary: earnings
+        ? {
+            availableBalanceInr: earnings.availableBalanceInr,
+            withdrawableInr: earnings.withdrawableInr,
+            pendingPayoutInr: earnings.pendingPayoutInr,
+          }
+        : null,
+      affiliateLinks,
+      collaborationsCount: collaborations.length,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fashionverse-media-kit-${currentUser?.username || 'creator'}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -580,22 +778,37 @@ export function MarketplacePortalsView({
           )}
 
           {creatorAnalytics && (
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-              {[
-                { label: 'Followers', value: creatorAnalytics.followersCount },
-                { label: 'Look Impressions', value: creatorAnalytics.totalImpressions },
-                { label: 'Engagement Rate', value: `${creatorAnalytics.engagementRatePct}%` },
-                { label: 'Affiliate Clicks', value: creatorAnalytics.affiliateClicks },
-                { label: 'Affiliate Orders', value: creatorAnalytics.affiliateOrders },
-              ].map((m) => (
-                <div
-                  key={m.label}
-                  className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg"
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[#6E6963] dark:text-zinc-400">
+                  Creator Performance &amp; Media Kit
+                </span>
+                <button
+                  type="button"
+                  onClick={handleDownloadMediaKit}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#D7D0C5] dark:border-zinc-700 rounded-md hover:bg-[#EFEAE2] dark:hover:bg-zinc-900"
                 >
-                  <p className="text-xs text-[#6E6963] dark:text-zinc-400">{m.label}</p>
-                  <p className="font-mono text-lg font-semibold tabular-nums mt-1">{m.value}</p>
-                </div>
-              ))}
+                  <Download className="w-3.5 h-3.5" />
+                  Export Media Kit (JSON)
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+                {[
+                  { label: 'Followers', value: creatorAnalytics.followersCount },
+                  { label: 'Look Impressions', value: creatorAnalytics.totalImpressions },
+                  { label: 'Engagement Rate', value: `${creatorAnalytics.engagementRatePct}%` },
+                  { label: 'Affiliate Clicks', value: creatorAnalytics.affiliateClicks },
+                  { label: 'Affiliate Orders', value: creatorAnalytics.affiliateOrders },
+                ].map((m) => (
+                  <div
+                    key={m.label}
+                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg"
+                  >
+                    <p className="text-xs text-[#6E6963] dark:text-zinc-400">{m.label}</p>
+                    <p className="font-mono text-lg font-semibold tabular-nums mt-1">{m.value}</p>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
@@ -624,6 +837,47 @@ export function MarketplacePortalsView({
                 </div>
               ))}
 
+              {/* Campaign Invitations */}
+              {invitations.filter((inv) => inv.creatorId === currentUser?.id).length > 0 && (
+                <div className="space-y-3 pt-2">
+                  <h3 className="font-editorial text-2xl font-semibold">Campaign Invitations</h3>
+                  {invitations
+                    .filter((inv) => inv.creatorId === currentUser?.id)
+                    .map((inv) => (
+                      <div
+                        key={inv.id}
+                        className="p-4 bg-white dark:bg-[#141418] border border-violet-300 dark:border-violet-800 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                      >
+                        <div>
+                          <p className="text-[#6E6963] dark:text-zinc-400">
+                            {inv.brandName} · Offered ₹{inv.offeredRateInr.toLocaleString('en-IN')} · {inv.status}
+                          </p>
+                          <p className="font-semibold text-sm">{inv.campaignTitle}</p>
+                          <p className="text-[#57524C] dark:text-zinc-300 mt-0.5">{inv.message}</p>
+                        </div>
+                        {inv.status === 'pending' && (
+                          <div className="flex gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleRespondInvitation(inv.id, 'accepted')}
+                              className="px-3 py-1.5 bg-violet-700 text-white rounded font-medium"
+                            >
+                              Accept &amp; Fund
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRespondInvitation(inv.id, 'declined')}
+                              className="px-3 py-1.5 border border-[#D7D0C5] dark:border-zinc-700 rounded"
+                            >
+                              Decline
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                </div>
+              )}
+
               {/* Collaborations */}
               <div className="space-y-3 pt-4">
                 <h3 className="font-editorial text-2xl font-semibold">My Collaborations</h3>
@@ -635,25 +889,62 @@ export function MarketplacePortalsView({
                   collaborations.map((col) => (
                     <div
                       key={col.id}
-                      className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2.5"
                     >
-                      <div>
-                        <p className="text-xs text-[#6E6963] dark:text-zinc-400">
-                          {col.brandName} · Status: {col.status}
-                        </p>
-                        <p className="font-semibold text-sm">{col.campaignTitle}</p>
-                        <p className="font-mono text-xs tabular-nums">
-                          Agreed: ₹{col.agreedAmountInr.toLocaleString('en-IN')}
-                        </p>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <p className="text-xs text-[#6E6963] dark:text-zinc-400">
+                            {col.brandName} · Status: {col.status}
+                          </p>
+                          <p className="font-semibold text-sm">{col.campaignTitle}</p>
+                          <p className="font-mono text-xs tabular-nums">
+                            Agreed: ₹{col.agreedAmountInr.toLocaleString('en-IN')}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {col.status === 'active' && (
+                            <button
+                              type="button"
+                              onClick={() => handleSubmitDeliverable(col.id)}
+                              className="px-3.5 py-2 text-xs font-medium bg-violet-700 text-white rounded-md"
+                            >
+                              Submit Deliverables
+                            </button>
+                          )}
+                          {(col.status === 'active' || col.status === 'submitted') && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setDisputeCollabId(disputeCollabId === col.id ? null : col.id)}
+                                className="px-2.5 py-1.5 text-xs border border-amber-400 text-amber-700 dark:text-amber-400 rounded-md"
+                              >
+                                Raise Dispute
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCancelCollaboration(col.id)}
+                                className="px-2.5 py-1.5 text-xs border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
-                      {col.status === 'active' && (
-                        <button
-                          type="button"
-                          onClick={() => handleSubmitDeliverable(col.id)}
-                          className="px-3.5 py-2 text-xs font-medium bg-violet-700 text-white rounded-md shrink-0"
-                        >
-                          Submit Deliverables
-                        </button>
+                      {disputeCollabId === col.id && (
+                        <form onSubmit={handleRaiseDispute} className="flex gap-2 pt-2 border-t border-[#EFEAE2] dark:border-zinc-800">
+                          <input
+                            type="text"
+                            required
+                            value={disputeReason}
+                            onChange={(e) => setDisputeReason(e.target.value)}
+                            placeholder="Describe milestone or scope issue..."
+                            className="flex-1 px-3 py-1.5 text-xs border border-[#D7D0C5] dark:border-zinc-700 rounded bg-transparent"
+                          />
+                          <button type="submit" className="px-3 py-1.5 text-xs bg-amber-600 text-white rounded">
+                            Submit Dispute
+                          </button>
+                        </form>
                       )}
                     </div>
                   ))
@@ -780,6 +1071,44 @@ export function MarketplacePortalsView({
                   </button>
                 </form>
               )}
+
+              {earnings && (earnings.ledgerEntries.length > 0 || earnings.payoutRequests.length > 0) && (
+                <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs">
+                  <h4 className="font-editorial text-xl font-semibold">Ledger Statement &amp; Payouts</h4>
+                  {earnings.payoutRequests.length > 0 && (
+                    <div className="space-y-1">
+                      <p className="font-semibold text-[#6E6963] dark:text-zinc-400">Payout Requests</p>
+                      {earnings.payoutRequests.slice(0, 5).map((pr) => (
+                        <div key={pr.id} className="flex justify-between py-1 border-b border-[#EFEAE2] dark:border-zinc-900">
+                          <span>
+                            ₹{pr.amountInr.toLocaleString('en-IN')} → {pr.payoutMethod}
+                          </span>
+                          <span className="capitalize font-medium">{pr.status}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {earnings.ledgerEntries.length > 0 && (
+                    <div className="space-y-1 max-h-44 overflow-y-auto">
+                      <p className="font-semibold text-[#6E6963] dark:text-zinc-400">Recent Ledger Entries</p>
+                      {earnings.ledgerEntries.slice(0, 10).map((le) => (
+                        <div key={le.id} className="flex justify-between py-1 border-b border-[#EFEAE2] dark:border-zinc-900 gap-2">
+                          <span className="truncate">{le.description}</span>
+                          <span
+                            className={`font-mono tabular-nums shrink-0 ${
+                              le.direction === 'credit'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-[#6E6963]'
+                            }`}
+                          >
+                            {le.direction === 'credit' ? '+' : '-'}₹{le.amountInr.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -895,6 +1224,58 @@ export function MarketplacePortalsView({
                 Publish Campaign
               </button>
             </form>
+
+            {/* Invite Creator directly */}
+            <form
+              onSubmit={handleInviteCreator}
+              className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
+            >
+              <h4 className="font-editorial text-xl font-semibold">Invite Creator to Campaign</h4>
+              <select
+                value={inviteCampaignId}
+                onChange={(e) => setInviteCampaignId(Number(e.target.value))}
+                className="w-full px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+              >
+                {campaigns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={inviteCreatorId}
+                  onChange={(e) => setInviteCreatorId(Number(e.target.value))}
+                  className="px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                >
+                  {creatorsList.map((cr) => (
+                    <option key={cr.userId} value={cr.userId}>
+                      {cr.displayName} (@{cr.username})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  value={inviteRate}
+                  onChange={(e) => setInviteRate(e.target.value)}
+                  placeholder="Offer (₹)"
+                  className="px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+              </div>
+              <input
+                type="text"
+                value={inviteMessage}
+                onChange={(e) => setInviteMessage(e.target.value)}
+                placeholder="Personal brief or deliverable note..."
+                className="w-full px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <button
+                type="submit"
+                className="w-full py-2 text-xs font-medium border border-violet-700 text-violet-700 dark:text-violet-400 rounded-md"
+              >
+                Send Direct Invite
+              </button>
+            </form>
           </div>
 
           <div className="lg:col-span-7 space-y-6">
@@ -919,6 +1300,48 @@ export function MarketplacePortalsView({
                 ))}
               </div>
             )}
+
+            {/* Brand Catalog Inventory Toggle */}
+            {(() => {
+              const myBrandIds = new Set(
+                brandsList
+                  .filter((b) => b.ownerUserId === currentUser?.id || currentUser?.role === 'admin')
+                  .map((b) => b.id),
+              );
+              const myProducts = catalogProducts.filter((p) => myBrandIds.has(p.brandId));
+              if (myProducts.length === 0) return null;
+              return (
+                <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+                  <h4 className="font-editorial text-xl font-semibold">Brand Catalog Stock Management</h4>
+                  <div className="space-y-2 text-xs">
+                    {myProducts.map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between py-2 border-b border-[#EFEAE2] dark:border-zinc-800 last:border-none"
+                      >
+                        <div>
+                          <span className="font-semibold">{p.name}</span>
+                          <span className="text-[#6E6963] ml-2">
+                            ₹{p.priceInr.toLocaleString('en-IN')} · {p.category}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleProductStock(p)}
+                          className={`px-2.5 py-1 rounded border ${
+                            p.inStock
+                              ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
+                              : 'border-amber-500 text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
+                          {p.inStock ? 'In Stock (Toggle)' : 'Out of Stock'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             <h3 className="font-editorial text-2xl font-semibold">
               Creator Applications &amp; Deliverable Approvals
@@ -968,26 +1391,63 @@ export function MarketplacePortalsView({
                 {collaborations.map((col) => (
                   <div
                     key={col.id}
-                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2.5"
                   >
-                    <div>
-                      <p className="text-xs text-[#6E6963] dark:text-zinc-400">
-                        Collaboration · {col.creatorName} · {col.status}
-                      </p>
-                      <p className="font-semibold text-sm">{col.campaignTitle}</p>
-                      <p className="text-xs font-mono tabular-nums">
-                        ₹{col.agreedAmountInr.toLocaleString('en-IN')} ({col.platformFeePct}% fee)
-                      </p>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs text-[#6E6963] dark:text-zinc-400">
+                          Collaboration · {col.creatorName} · {col.status}
+                        </p>
+                        <p className="font-semibold text-sm">{col.campaignTitle}</p>
+                        <p className="text-xs font-mono tabular-nums">
+                          ₹{col.agreedAmountInr.toLocaleString('en-IN')} ({col.platformFeePct}% fee)
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {col.status === 'submitted' && (
+                          <button
+                            type="button"
+                            onClick={() => handleApproveDeliverable(col.id)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-emerald-700 text-white rounded-md"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Approve &amp; Release Payment
+                          </button>
+                        )}
+                        {(col.status === 'active' || col.status === 'submitted') && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setDisputeCollabId(disputeCollabId === col.id ? null : col.id)}
+                              className="px-2.5 py-1.5 text-xs border border-amber-400 text-amber-700 dark:text-amber-400 rounded-md"
+                            >
+                              Raise Dispute
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCancelCollaboration(col.id)}
+                              className="px-2.5 py-1.5 text-xs border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
-                    {col.status === 'submitted' && (
-                      <button
-                        type="button"
-                        onClick={() => handleApproveDeliverable(col.id)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-emerald-700 text-white rounded-md shrink-0"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Approve &amp; Release Payment
-                      </button>
+                    {disputeCollabId === col.id && (
+                      <form onSubmit={handleRaiseDispute} className="flex gap-2 pt-2 border-t border-[#EFEAE2] dark:border-zinc-800">
+                        <input
+                          type="text"
+                          required
+                          value={disputeReason}
+                          onChange={(e) => setDisputeReason(e.target.value)}
+                          placeholder="Describe milestone or scope issue..."
+                          className="flex-1 px-3 py-1.5 text-xs border border-[#D7D0C5] dark:border-zinc-700 rounded bg-transparent"
+                        />
+                        <button type="submit" className="px-3 py-1.5 text-xs bg-amber-600 text-white rounded">
+                          Submit Dispute
+                        </button>
+                      </form>
                     )}
                   </div>
                 ))}
@@ -1105,13 +1565,22 @@ export function MarketplacePortalsView({
                       {b.scheduledSlot} · ₹{b.amountInr.toLocaleString('en-IN')} · {b.status}
                     </p>
                     {b.status === 'confirmed' && (
-                      <button
-                        type="button"
-                        onClick={() => handleCompleteBooking(b.id)}
-                        className="text-violet-700 dark:text-violet-400 font-medium hover:underline"
-                      >
-                        Mark Completed &amp; Leave 5-Star Review
-                      </button>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => handleCompleteBooking(b.id)}
+                          className="text-violet-700 dark:text-violet-400 font-medium hover:underline"
+                        >
+                          Mark Completed &amp; Leave 5-Star Review
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCancelBooking(b.id)}
+                          className="text-red-600 dark:text-red-400 hover:underline"
+                        >
+                          Cancel Booking
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))
@@ -1171,11 +1640,34 @@ export function MarketplacePortalsView({
             </div>
           </div>
 
-          <div className="lg:col-span-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-5 flex flex-col min-h-[360px]">
-            <h4 className="font-editorial text-xl font-semibold pb-3 border-b border-[#EFEAE2] dark:border-zinc-800 flex items-center gap-2">
-              <MessageSquare className="w-4 h-4" />
-              Conversation Thread
-            </h4>
+          <div className="lg:col-span-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-5 flex flex-col min-h-[380px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EFEAE2] dark:border-zinc-800">
+              <h4 className="font-editorial text-xl font-semibold flex items-center gap-2">
+                <MessageSquare className="w-4 h-4" />
+                Conversation Thread
+              </h4>
+              {activeConvId > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-[#6E6963]" />
+                    <input
+                      type="text"
+                      value={msgSearch}
+                      onChange={(e) => setMsgSearch(e.target.value)}
+                      placeholder="Search messages..."
+                      className="pl-7 pr-2 py-1 text-xs rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent w-36"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => loadMessages(activeConvId)}
+                    className="px-2 py-1 text-xs border border-[#D7D0C5] dark:border-zinc-700 rounded"
+                  >
+                    Filter
+                  </button>
+                </div>
+              )}
+            </div>
             <div className="flex-1 py-4 space-y-3 overflow-y-auto max-h-72">
               {messagesList.length === 0 ? (
                 <p className="text-xs text-[#6E6963] dark:text-zinc-400">
@@ -1183,29 +1675,61 @@ export function MarketplacePortalsView({
                 </p>
               ) : (
                 messagesList.map((m) => (
-                  <div key={m.id} className="text-xs space-y-0.5">
-                    <span className="font-semibold">{m.senderName}: </span>
-                    <span>{m.content}</span>
+                  <div key={m.id} className="text-xs space-y-1">
+                    <div>
+                      <span className="font-semibold">{m.senderName}: </span>
+                      <span>{m.content}</span>
+                    </div>
+                    {m.sharedPost && (
+                      <div className="p-2 rounded border border-[#E7E2DA] dark:border-zinc-800 bg-[#FAF8F5] dark:bg-zinc-900 text-[11px]">
+                        Lookbook Shared: <span className="font-semibold">{m.sharedPost.title}</span>
+                      </div>
+                    )}
+                    {m.sharedProduct && (
+                      <div className="p-2 rounded border border-[#E7E2DA] dark:border-zinc-800 bg-[#FAF8F5] dark:bg-zinc-900 text-[11px]">
+                        Piece Shared: <span className="font-semibold">{m.sharedProduct.name}</span> · ₹
+                        {m.sharedProduct.priceInr.toLocaleString('en-IN')}
+                      </div>
+                    )}
                   </div>
                 ))
               )}
             </div>
             {activeConvId > 0 && (
-              <form onSubmit={handleSendMessage} className="flex gap-2 pt-3 border-t border-[#EFEAE2] dark:border-zinc-800">
-                <input
-                  type="text"
-                  value={msgText}
-                  onChange={(e) => setMsgText(e.target.value)}
-                  placeholder="Write a message..."
-                  className="flex-1 px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-medium bg-violet-700 text-white rounded-md inline-flex items-center gap-1"
+              <form onSubmit={handleSendMessage} className="space-y-2 pt-3 border-t border-[#EFEAE2] dark:border-zinc-800">
+                <select
+                  value={shareSelection}
+                  onChange={(e) => setShareSelection(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs rounded border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
                 >
-                  <Send className="w-3.5 h-3.5" />
-                  Send
-                </button>
+                  <option value="">Attach Lookbook Post or Catalog Piece (Optional)</option>
+                  {sharePosts.map((sp) => (
+                    <option key={`post-${sp.id}`} value={`post:${sp.id}`}>
+                      Look: {sp.title}
+                    </option>
+                  ))}
+                  {catalogProducts.slice(0, 10).map((cp) => (
+                    <option key={`prod-${cp.id}`} value={`product:${cp.id}`}>
+                      Product: {cp.name} (₹{cp.priceInr.toLocaleString('en-IN')})
+                    </option>
+                  ))}
+                </select>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={msgText}
+                    onChange={(e) => setMsgText(e.target.value)}
+                    placeholder="Write a message..."
+                    className="flex-1 px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 text-xs font-medium bg-violet-700 text-white rounded-md inline-flex items-center gap-1"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Send
+                  </button>
+                </div>
               </form>
             )}
           </div>
@@ -1257,11 +1781,12 @@ export function MarketplacePortalsView({
 
           {adminOverview && (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
                 {[
                   { label: 'Total Users', val: adminOverview.metrics.totalUsers },
                   { label: 'Published Looks', val: adminOverview.metrics.totalPosts },
                   { label: 'Active Campaigns', val: adminOverview.metrics.activeCampaigns },
+                  { label: 'Open Disputes', val: adminOverview.metrics.openDisputes ?? 0 },
                   {
                     label: 'Platform Revenue (INR)',
                     val: `₹${(adminOverview.metrics.totalPlatformRevenueInr || 0).toLocaleString('en-IN')}`,
@@ -1466,12 +1991,106 @@ export function MarketplacePortalsView({
                 ))
               )}
             </div>
+            {/* Disputes Resolution Queue */}
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+              <h4 className="font-editorial text-xl font-semibold flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600" />
+                Collaboration Disputes Queue
+              </h4>
+              {adminDisputes.length === 0 ? (
+                <p className="text-xs text-[#6E6963]">No open collaboration disputes.</p>
+              ) : (
+                adminDisputes.map((d) => (
+                  <div
+                    key={d.id}
+                    className="p-3 border border-[#EFEAE2] dark:border-zinc-800 rounded space-y-2 text-xs"
+                  >
+                    <div className="flex justify-between gap-2">
+                      <span className="font-semibold">
+                        {d.campaignTitle} ({d.brandName}) · ₹{d.agreedAmountInr.toLocaleString('en-IN')}
+                      </span>
+                      <span className="capitalize text-[#6E6963]">{d.status}</span>
+                    </div>
+                    <p className="text-[#57524C] dark:text-zinc-300">
+                      Raised by {d.raisedByName}: {d.reason}
+                    </p>
+                    {d.status === 'open' && (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await authFetch(`/api/v1/admin/disputes/${d.id}/resolve`, {
+                              method: 'POST',
+                              body: JSON.stringify({ outcome: 'release_creator' }),
+                            });
+                            setStatusMsg(`Dispute #${d.id} resolved in favor of creator.`);
+                            await loadAll();
+                          }}
+                          className="px-2.5 py-1 bg-emerald-700 text-white rounded"
+                        >
+                          Release to Creator
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await authFetch(`/api/v1/admin/disputes/${d.id}/resolve`, {
+                              method: 'POST',
+                              body: JSON.stringify({ outcome: 'refund_brand' }),
+                            });
+                            setStatusMsg(`Dispute #${d.id} refunded to brand escrow.`);
+                            await loadAll();
+                          }}
+                          className="px-2.5 py-1 bg-amber-600 text-white rounded"
+                        >
+                          Refund Brand
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Platform Audit Logs */}
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+              <h4 className="font-editorial text-xl font-semibold">Admin Audit Logs</h4>
+              {adminAuditLogs.length === 0 ? (
+                <p className="text-xs text-[#6E6963]">No administrative actions logged yet.</p>
+              ) : (
+                <div className="max-h-56 overflow-y-auto divide-y divide-[#EFEAE2] dark:divide-zinc-900 text-xs">
+                  {adminAuditLogs.map((log) => (
+                    <div key={log.id} className="py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-mono text-violet-700 dark:text-violet-400 mr-2">
+                          {log.action}
+                        </span>
+                        <span className="text-[#57524C] dark:text-zinc-300">
+                          {log.entityType} #{log.entityId}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-[#6E6963] shrink-0">
+                        {new Date(log.createdAt).toLocaleDateString('en-IN')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* User RBAC Table */}
           {adminUsers.length > 0 && (
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg overflow-x-auto">
-              <h4 className="font-editorial text-xl font-semibold mb-3">User RBAC Directory</h4>
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg overflow-x-auto space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <h4 className="font-editorial text-xl font-semibold">User RBAC Directory</h4>
+                <input
+                  type="text"
+                  value={adminUserSearch}
+                  onChange={(e) => setAdminUserSearch(e.target.value)}
+                  placeholder="Search user name, @handle, or email..."
+                  className="px-3 py-1.5 text-xs rounded border border-[#D7D0C5] dark:border-zinc-700 bg-transparent w-full sm:w-64"
+                />
+              </div>
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-[#E7E2DA] dark:border-zinc-800 text-[#6E6963]">
@@ -1482,53 +2101,63 @@ export function MarketplacePortalsView({
                   </tr>
                 </thead>
                 <tbody>
-                  {adminUsers.map((u) => (
-                    <tr
-                      key={u.id}
-                      className="border-b border-[#EFEAE2] dark:border-zinc-900 last:border-none"
-                    >
-                      <td className="py-2.5 pr-4 font-medium">
-                        {u.displayName} (@{u.username})
-                      </td>
-                      <td className="py-2.5 pr-4 text-[#6E6963]">{u.email}</td>
-                      <td className="py-2.5 pr-4">
-                        <select
-                          value={u.role}
-                          onChange={async (e) => {
-                            await authFetch(`/api/v1/admin/users/${u.id}`, {
-                              method: 'PATCH',
-                              body: JSON.stringify({ role: e.target.value }),
-                            });
-                            await loadAll();
-                          }}
-                          className="px-2 py-1 border border-[#D7D0C5] dark:border-zinc-700 rounded bg-transparent"
-                        >
-                          {['user', 'creator', 'brand', 'stylist', 'agency', 'moderator', 'admin'].map(
-                            (r) => (
-                              <option key={r} value={r}>
-                                {r}
-                              </option>
-                            ),
-                          )}
-                        </select>
-                      </td>
-                      <td className="py-2.5 pr-4">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await authFetch(`/api/v1/admin/users/${u.id}`, {
-                              method: 'PATCH',
-                              body: JSON.stringify({ isSuspended: !u.isSuspended }),
-                            });
-                            await loadAll();
-                          }}
-                          className="text-violet-700 dark:text-violet-400 hover:underline"
-                        >
-                          {u.isSuspended ? 'Suspended (Restore)' : 'Active (Suspend)'}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {adminUsers
+                    .filter((u) => {
+                      const q = adminUserSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        u.displayName.toLowerCase().includes(q) ||
+                        u.username.toLowerCase().includes(q) ||
+                        u.email.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((u) => (
+                      <tr
+                        key={u.id}
+                        className="border-b border-[#EFEAE2] dark:border-zinc-900 last:border-none"
+                      >
+                        <td className="py-2.5 pr-4 font-medium">
+                          {u.displayName} (@{u.username})
+                        </td>
+                        <td className="py-2.5 pr-4 text-[#6E6963]">{u.email}</td>
+                        <td className="py-2.5 pr-4">
+                          <select
+                            value={u.role}
+                            onChange={async (e) => {
+                              await authFetch(`/api/v1/admin/users/${u.id}`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ role: e.target.value }),
+                              });
+                              await loadAll();
+                            }}
+                            className="px-2 py-1 border border-[#D7D0C5] dark:border-zinc-700 rounded bg-transparent"
+                          >
+                            {['user', 'creator', 'brand', 'stylist', 'agency', 'moderator', 'admin'].map(
+                              (r) => (
+                                <option key={r} value={r}>
+                                  {r}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                        </td>
+                        <td className="py-2.5 pr-4">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await authFetch(`/api/v1/admin/users/${u.id}`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ isSuspended: !u.isSuspended }),
+                              });
+                              await loadAll();
+                            }}
+                            className="text-violet-700 dark:text-violet-400 hover:underline"
+                          >
+                            {u.isSuspended ? 'Suspended (Restore)' : 'Active (Suspend)'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>

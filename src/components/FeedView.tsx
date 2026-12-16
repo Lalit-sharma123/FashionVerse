@@ -72,6 +72,8 @@ export function FeedView({
   const [trendingHashtags, setTrendingHashtags] = useState<Array<{ tag: string; count: number }>>([]);
   const [recommendedCreators, setRecommendedCreators] = useState<RecommendedCreator[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -81,13 +83,21 @@ export function FeedView({
   const [newCaption, setNewCaption] = useState('');
   const [newCategory, setNewCategory] = useState('Streetwear');
   const [newImageUrl, setNewImageUrl] = useState(PRESET_LOOK_IMAGES[0].url);
+  const [newGalleryUrls, setNewGalleryUrls] = useState('');
   const [newHashtags, setNewHashtags] = useState('#EditorialEdit, #FashionVerse');
+  const [newMentions, setNewMentions] = useState('');
   const [newLocation, setNewLocation] = useState('');
-  const [newStatus, setNewStatus] = useState<'published' | 'draft'>('published');
+  const [newVisibility, setNewVisibility] = useState<'public' | 'private'>('public');
+  const [newStatus, setNewStatus] = useState<'published' | 'draft' | 'scheduled'>('published');
+  const [newScheduledAt, setNewScheduledAt] = useState('');
   const [selectedProductIds, setSelectedProductIds] = useState<number[]>([]);
   const [isSponsored, setIsSponsored] = useState(false);
   const [sponsorBrandName, setSponsorBrandName] = useState('');
   const [submittingPost, setSubmittingPost] = useState(false);
+
+  // Collection bookmark modal
+  const [bookmarkTargetPost, setBookmarkTargetPost] = useState<FeedPost | null>(null);
+  const [bookmarkCollectionInput, setBookmarkCollectionInput] = useState('Saved Looks');
 
   // Edit post modal
   const [editingPost, setEditingPost] = useState<FeedPost | null>(null);
@@ -108,13 +118,20 @@ export function FeedView({
   const [reportPost, setReportPost] = useState<FeedPost | null>(null);
   const [reportReason, setReportReason] = useState('');
 
-  const loadFeed = async () => {
-    setLoading(true);
+  const loadFeed = async (append = false) => {
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+    }
     setError('');
     try {
+      const offset = append ? posts.length : 0;
       const qs = new URLSearchParams({
         tab: tab === 'drafts' && !currentUser ? 'for-you' : tab,
         category,
+        limit: '10',
+        offset: String(offset),
       });
       if (activeHashtag) qs.set('hashtag', activeHashtag.replace(/^#/, ''));
 
@@ -125,7 +142,8 @@ export function FeedView({
       const feedData = await feedRes.json();
       const prodData = await prodRes.json();
       if (!feedRes.ok) throw new Error(feedData.error || 'Failed to load feed.');
-      setPosts(feedData.posts || []);
+      setPosts((prev) => (append ? [...prev, ...(feedData.posts || [])] : feedData.posts || []));
+      setHasMore(Boolean(feedData.hasMore));
       setTrendingHashtags(feedData.trendingHashtags || []);
       setRecommendedCreators(feedData.recommendedCreators || []);
       setProducts(prodData.products || []);
@@ -133,6 +151,7 @@ export function FeedView({
       setError(err instanceof Error ? err.message : 'Unable to load fashion feed.');
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   };
 
@@ -141,7 +160,7 @@ export function FeedView({
       setTab('for-you');
       return;
     }
-    void loadFeed();
+    void loadFeed(false);
   }, [tab, category, activeHashtag, currentUser?.id]);
 
   const handleLike = async (postId: number) => {
@@ -164,22 +183,58 @@ export function FeedView({
     }
   };
 
-  const handleBookmark = async (postId: number) => {
+  const handleReact = async (postId: number, emoji: string) => {
     if (!currentUser) {
       onRequireSignIn();
       return;
     }
     try {
-      const res = await authFetch(`/api/v1/posts/${postId}/bookmark`, {
+      const res = await authFetch(`/api/v1/posts/${postId}/react`, {
         method: 'POST',
-        body: JSON.stringify({ collectionName: 'Saved Looks' }),
+        body: JSON.stringify({ emoji }),
       });
       const data = await res.json();
       if (res.ok) {
         setPosts((prev) =>
           prev.map((p) =>
-            p.id === postId ? { ...p, isBookmarked: data.bookmarked, savesCount: data.savesCount } : p,
+            p.id === postId
+              ? { ...p, myReaction: data.myReaction, reactionsSummary: data.reactionsSummary }
+              : p,
           ),
+        );
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleBookmark = async (post: FeedPost, chosenCollection?: string) => {
+    if (!currentUser) {
+      onRequireSignIn();
+      return;
+    }
+    if (!post.isBookmarked && !chosenCollection) {
+      setBookmarkTargetPost(post);
+      setBookmarkCollectionInput('Saved Looks');
+      return;
+    }
+    try {
+      const res = await authFetch(`/api/v1/posts/${post.id}/bookmark`, {
+        method: 'POST',
+        body: JSON.stringify({ collectionName: chosenCollection || 'Saved Looks' }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === post.id ? { ...p, isBookmarked: data.bookmarked, savesCount: data.savesCount } : p,
+          ),
+        );
+        setBookmarkTargetPost(null);
+        setNotice(
+          data.bookmarked
+            ? `Saved look to "${data.collectionName || 'Saved Looks'}" collection.`
+            : 'Removed from saved looks.',
         );
       }
     } catch (err) {
@@ -345,6 +400,16 @@ export function FeedView({
         .filter(Boolean)
         .map((s) => (s.startsWith('#') ? s : `#${s}`));
 
+      const mediaUrls = newGalleryUrls
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const taggedCreatorUsernames = newMentions
+        .split(',')
+        .map((s) => s.trim().replace(/^@/, ''))
+        .filter(Boolean);
+
       const res = await authFetch('/api/v1/posts', {
         method: 'POST',
         body: JSON.stringify({
@@ -352,11 +417,15 @@ export function FeedView({
           caption: newCaption,
           category: newCategory,
           imageUrl: newImageUrl,
+          mediaUrls,
           hashtags,
+          taggedCreatorUsernames,
           taggedProductIds: selectedProductIds,
           isSponsored,
           sponsorBrandName,
           location: newLocation || currentUser.location,
+          visibility: newVisibility,
+          scheduledAt: newStatus === 'scheduled' && newScheduledAt ? newScheduledAt : null,
           status: newStatus,
         }),
       });
@@ -367,13 +436,22 @@ export function FeedView({
       setComposerOpen(false);
       setNewTitle('');
       setNewCaption('');
+      setNewGalleryUrls('');
+      setNewMentions('');
       setNewLocation('');
+      setNewScheduledAt('');
       setSelectedProductIds([]);
-      setNotice(newStatus === 'draft' ? 'Saved look as draft.' : 'Look published to feed (+25 style points).');
-      if (newStatus === 'draft') {
+      setNotice(
+        newStatus === 'draft'
+          ? 'Saved look as draft.'
+          : newStatus === 'scheduled'
+          ? 'Look scheduled for upcoming publication.'
+          : 'Look published to feed (+25 style points).',
+      );
+      if (newStatus === 'draft' || newStatus === 'scheduled') {
         setTab('drafts');
       } else {
-        await loadFeed();
+        await loadFeed(false);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to publish post.');
@@ -580,11 +658,21 @@ export function FeedView({
                           alt={post.title}
                           className="w-full h-full object-cover object-top"
                         />
-                        {post.status === 'draft' && (
-                          <span className="absolute top-3 left-3 px-2.5 py-1 text-[11px] font-medium bg-black/75 text-white rounded">
-                            Draft
-                          </span>
-                        )}
+                          {post.status === 'draft' && (
+                            <span className="absolute top-3 left-3 px-2.5 py-1 text-[11px] font-medium bg-black/75 text-white rounded">
+                              Draft
+                            </span>
+                          )}
+                          {post.status === 'scheduled' && (
+                            <span className="absolute top-3 left-3 px-2.5 py-1 text-[11px] font-medium bg-violet-700/90 text-white rounded">
+                              Scheduled
+                            </span>
+                          )}
+                          {post.mediaUrls && post.mediaUrls.length > 0 && (
+                            <span className="absolute top-3 right-3 px-2 py-0.5 text-[10px] font-medium bg-black/70 text-white rounded">
+                              +{post.mediaUrls.length} gallery
+                            </span>
+                          )}
                       </div>
 
                       <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
@@ -592,6 +680,7 @@ export function FeedView({
                           <div className="flex items-center justify-between gap-2 text-xs text-[#6E6963] dark:text-zinc-400">
                             <span className="truncate">
                               {post.category}
+                              {post.visibility === 'private' ? ' · Followers Only' : ''}
                               {post.isSponsored && post.sponsorBrandName
                                 ? ` · Sponsored by ${post.sponsorBrandName}`
                                 : ''}
@@ -607,6 +696,21 @@ export function FeedView({
                           <p className="text-sm text-[#57524C] dark:text-zinc-300 line-clamp-2">
                             {post.caption}
                           </p>
+
+                          {post.taggedCreatorUsernames && post.taggedCreatorUsernames.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {post.taggedCreatorUsernames.map((handle) => (
+                                <button
+                                  key={handle}
+                                  type="button"
+                                  onClick={() => onSelectUsername(handle)}
+                                  className="text-[11px] text-[#57524C] dark:text-zinc-300 hover:text-violet-700 dark:hover:text-violet-400 underline"
+                                >
+                                  @{handle}
+                                </button>
+                              ))}
+                            </div>
+                          )}
 
                           {post.location && (
                             <p className="inline-flex items-center gap-1 text-[11px] text-[#6E6963] dark:text-zinc-400">
@@ -753,7 +857,7 @@ export function FeedView({
 
                               <button
                                 type="button"
-                                onClick={() => handleBookmark(post.id)}
+                                onClick={() => handleBookmark(post)}
                                 className={`inline-flex items-center gap-1 transition-colors ${
                                   post.isBookmarked
                                     ? 'text-violet-700 dark:text-violet-400 font-semibold'
@@ -797,11 +901,46 @@ export function FeedView({
                               <Flag className="w-3.5 h-3.5" />
                             </button>
                           </div>
+
+                          {/* Style Reactions */}
+                          <div className="flex items-center gap-1.5 pt-1">
+                            {['🔥', '✨', '💜', '👏'].map((emoji) => {
+                              const count = post.reactionsSummary?.[emoji] || 0;
+                              const active = post.myReaction === emoji;
+                              return (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() => handleReact(post.id, emoji)}
+                                  className={`px-2 py-0.5 text-[11px] rounded border transition-colors ${
+                                    active
+                                      ? 'border-violet-700 bg-violet-50 dark:bg-violet-950/40 font-semibold'
+                                      : 'border-[#E7E2DA] dark:border-zinc-800 text-[#6E6963] dark:text-zinc-400 hover:border-[#C8C0B4]'
+                                  }`}
+                                >
+                                  {emoji} {count > 0 ? count : ''}
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
                       </div>
                     </article>
                   );
                 })}
+              </div>
+            )}
+
+            {hasMore && !loading && (
+              <div className="pt-6 text-center">
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={() => loadFeed(true)}
+                  className="px-6 py-2.5 text-xs font-medium border border-[#D7D0C5] dark:border-zinc-700 rounded-md hover:bg-[#EFEAE2] dark:hover:bg-zinc-900 disabled:opacity-50"
+                >
+                  {loadingMore ? 'Loading more looks...' : 'Load More Looks'}
+                </button>
               </div>
             )}
           </div>
@@ -980,12 +1119,35 @@ export function FeedView({
                   />
                 </div>
                 <div>
+                  <label className="block text-xs font-medium mb-1">Tag Creators (@usernames)</label>
+                  <input
+                    type="text"
+                    value={newMentions}
+                    onChange={(e) => setNewMentions(e.target.value)}
+                    placeholder="@aanya_k, @rohan_mehta"
+                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
                   <label className="block text-xs font-medium mb-1">Location Tag (Optional)</label>
                   <input
                     type="text"
                     value={newLocation}
                     onChange={(e) => setNewLocation(e.target.value)}
                     placeholder={currentUser?.location || 'Mumbai, India'}
+                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Extra Gallery Image URLs (Optional)</label>
+                  <input
+                    type="text"
+                    value={newGalleryUrls}
+                    onChange={(e) => setNewGalleryUrls(e.target.value)}
+                    placeholder="Comma-separated image URLs"
                     className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
                   />
                 </div>
@@ -1027,18 +1189,43 @@ export function FeedView({
                     checked={isSponsored}
                     onChange={(e) => setIsSponsored(e.target.checked)}
                   />
-                  Disclose as Sponsored / Brand Partnership
+                  Disclose as Sponsored Partnership
                 </label>
 
-                <select
-                  value={newStatus}
-                  onChange={(e) => setNewStatus(e.target.value as 'published' | 'draft')}
-                  className="px-3 py-1.5 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
-                >
-                  <option value="published">Publish Now</option>
-                  <option value="draft">Save as Draft</option>
-                </select>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={newVisibility}
+                    onChange={(e) => setNewVisibility(e.target.value as 'public' | 'private')}
+                    className="px-2.5 py-1.5 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  >
+                    <option value="public">Public</option>
+                    <option value="private">Followers Only</option>
+                  </select>
+
+                  <select
+                    value={newStatus}
+                    onChange={(e) => setNewStatus(e.target.value as 'published' | 'draft' | 'scheduled')}
+                    className="px-3 py-1.5 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                  >
+                    <option value="published">Publish Now</option>
+                    <option value="draft">Save as Draft</option>
+                    <option value="scheduled">Schedule Post</option>
+                  </select>
+                </div>
               </div>
+
+              {newStatus === 'scheduled' && (
+                <div>
+                  <label className="block text-xs font-medium mb-1">Scheduled Publish Date &amp; Time</label>
+                  <input
+                    type="datetime-local"
+                    required
+                    value={newScheduledAt}
+                    onChange={(e) => setNewScheduledAt(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                  />
+                </div>
+              )}
 
               {isSponsored && (
                 <div>
@@ -1067,10 +1254,73 @@ export function FeedView({
                   disabled={submittingPost}
                   className="px-5 py-2 text-xs font-medium bg-violet-700 hover:bg-violet-800 text-white rounded-md disabled:opacity-60"
                 >
-                  {submittingPost ? 'Saving...' : newStatus === 'draft' ? 'Save Draft' : 'Publish Look'}
+                  {submittingPost
+                    ? 'Saving...'
+                    : newStatus === 'draft'
+                    ? 'Save Draft'
+                    : newStatus === 'scheduled'
+                    ? 'Schedule Look'
+                    : 'Publish Look'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Collection Bookmark Picker Modal */}
+      {bookmarkTargetPost && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-editorial text-xl font-semibold">Save to Collection</h3>
+              <button
+                type="button"
+                onClick={() => setBookmarkTargetPost(null)}
+                className="p-1 rounded hover:bg-[#EFEAE2] dark:hover:bg-zinc-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {['Saved Looks', 'Wedding Edits', 'Monsoon Capsule', 'Work Tailoring'].map((col) => (
+                <button
+                  key={col}
+                  type="button"
+                  onClick={() => setBookmarkCollectionInput(col)}
+                  className={`px-2.5 py-1 text-xs rounded border ${
+                    bookmarkCollectionInput === col
+                      ? 'border-violet-700 bg-violet-700 text-white'
+                      : 'border-[#D7D0C5] dark:border-zinc-700'
+                  }`}
+                >
+                  {col}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              value={bookmarkCollectionInput}
+              onChange={(e) => setBookmarkCollectionInput(e.target.value)}
+              placeholder="Custom collection name..."
+              className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBookmarkTargetPost(null)}
+                className="px-3 py-1.5 text-xs border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleBookmark(bookmarkTargetPost, bookmarkCollectionInput || 'Saved Looks')}
+                className="px-4 py-1.5 text-xs font-medium bg-violet-700 text-white rounded-md"
+              >
+                Save Look
+              </button>
+            </div>
           </div>
         </div>
       )}

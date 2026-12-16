@@ -275,3 +275,61 @@ export async function runAiVisualSearch(params: {
     matchReasoning: string;
   };
 }
+
+export async function runAiWardrobeClassify(params: {
+  base64Image?: string;
+  mimeType?: string;
+  description: string;
+}) {
+  const ai = getAiClient();
+  const inputBlocks: Array<
+    | { type: 'image'; mime_type: string; data: string }
+    | { type: 'text'; text: string }
+  > = [];
+
+  if (params.base64Image && params.mimeType) {
+    inputBlocks.push({
+      type: 'image',
+      mime_type: params.mimeType,
+      data: params.base64Image,
+    });
+  }
+
+  inputBlocks.push({
+    type: 'text',
+    text: `Classify this wardrobe garment into one of [Tops, Bottoms, Dresses, Outerwear, Footwear, Bags, Accessories, Jewelry]. Garment details: "${params.description}". Suggest a concise item name, primary color, style tags (3-5), and a pairing tip.`,
+  });
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-4-hydrogen',
+    system_instruction:
+      'You are a digital wardrobe cataloger. Return clean, structured garment classification attributes suitable for manual review.',
+    input: inputBlocks,
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          suggestedName: { type: 'string' },
+          category: { type: 'string' },
+          color: { type: 'string' },
+          tags: { type: 'array', items: { type: 'string' } },
+          pairingTip: { type: 'string' },
+        },
+        required: ['suggestedName', 'category', 'color', 'tags', 'pairingTip'],
+      },
+    },
+  });
+
+  const text = interaction.output_text?.trim();
+  if (!text) throw new Error('Wardrobe classification returned an empty response.');
+  return JSON.parse(text) as {
+    suggestedName: string;
+    category: string;
+    color: string;
+    tags: string[];
+    pairingTip: string;
+  };
+}

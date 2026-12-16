@@ -6,6 +6,8 @@ import {
   auditLogs,
   brands,
   campaigns,
+  collaborations,
+  disputes,
   ledgerAccounts,
   ledgerEntries,
   notifications,
@@ -33,6 +35,7 @@ adminRouter.get('/overview', requirePermission('moderation:act'), async (_req, r
       [{ value: verifiedBrands }],
       [{ value: activeSubs }],
       [{ value: openReports }],
+      [{ value: openDisputesCount }],
       [{ value: pendingPayoutsCount }],
       [{ value: totalAiCalls }],
     ] = await Promise.all([
@@ -42,6 +45,7 @@ adminRouter.get('/overview', requirePermission('moderation:act'), async (_req, r
       db.select({ value: count() }).from(brands).where(eq(brands.isVerified, true)),
       db.select({ value: count() }).from(subscriptions).where(eq(subscriptions.status, 'active')),
       db.select({ value: count() }).from(reports).where(eq(reports.status, 'open')),
+      db.select({ value: count() }).from(disputes).where(eq(disputes.status, 'open')),
       db.select({ value: count() }).from(payoutRequests).where(eq(payoutRequests.status, 'pending')),
       db.select({ value: count() }).from(aiRequests),
     ]);
@@ -74,6 +78,7 @@ adminRouter.get('/overview', requirePermission('moderation:act'), async (_req, r
         verifiedBrands: Number(verifiedBrands),
         activeSubscriptions: Number(activeSubs),
         openReports: Number(openReports),
+        openDisputes: Number(openDisputesCount),
         pendingPayouts: Number(pendingPayoutsCount),
         totalAiCalls: Number(totalAiCalls),
         totalPlatformRevenueInr: totalRevenueInr,
@@ -271,6 +276,145 @@ adminRouter.post(
     } catch (err) {
       console.error('Resolve report error:', err);
       res.status(500).json({ error: 'Failed to resolve report.' });
+    }
+  },
+);
+
+adminRouter.get('/disputes', requirePermission('moderation:act'), async (_req, res) => {
+  try {
+    const rows = await db
+      .select({
+        id: disputes.id,
+        collaborationId: disputes.collaborationId,
+        reason: disputes.reason,
+        status: disputes.status,
+        outcome: disputes.outcome,
+        resolutionNotes: disputes.resolutionNotes,
+        createdAt: disputes.createdAt,
+        campaignTitle: campaigns.title,
+        brandName: brands.name,
+        agreedAmountInr: collaborations.agreedAmountInr,
+        raisedByName: users.displayName,
+      })
+      .from(disputes)
+      .innerJoin(collaborations, eq(disputes.collaborationId, collaborations.id))
+      .innerJoin(campaigns, eq(collaborations.campaignId, campaigns.id))
+      .innerJoin(brands, eq(collaborations.brandId, brands.id))
+      .innerJoin(users, eq(disputes.raisedByUserId, users.id))
+      .orderBy(desc(disputes.createdAt));
+
+    res.json({ disputes: rows });
+  } catch (err) {
+    console.error('Admin disputes fetch error:', err);
+    res.status(500).json({ error: 'Failed to load disputes.' });
+  }
+});
+
+adminRouter.post(
+  '/disputes/:id/resolve',
+  requirePermission('admin:full'),
+  async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      const outcome = req.body?.outcome === 'refund_brand' ? 'refund_brand' : 'release_creator';
+      const resolutionNotes = String(req.body?.resolutionNotes || 'Resolved by FashionVerse Administration.');
+
+      const [dispute] = await db.select().from(disputes).where(eq(disputes.id, id)).limit(1);
+      if (!dispute || dispute.status !== 'open') {
+        res.status(404).json({ error: 'Open dispute not found.' });
+        return;
+      }
+
+      const [collab] = await db
+        .select()
+        .from(collaborations)
+        .where(eq(collaborations.id, dispute.collaborationId))
+        .limit(1);
+      if (!collab) {
+        res.status(404).json({ error: 'Associated collaboration not found.' });
+        return;
+      }
+      const [brand] = await db.select().from(brands).where(eq(brands.id, collab.brandId)).limit(1);
+      const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow');
+
+      if (outcome === 'release_creator') {
+        const feeInr = Math.round((collab.agreedAmountInr * collab.platformFeePct) / 100);
+        const creatorInr = collab.agreedAmountInr - feeInr;
+        const creatorAcc = await getOrCreateLedgerAccount(collab.creatorId, 'creator_payable');
+        const platformAcc = await getOrCreateLedgerAccount(null, 'platform_revenue');
+
+        await recordBalancedLedgerTransfer({
+          debitAccountId: escrowAcc.id,
+          creditAccountId: creatorAcc.id,
+          amountInr: creatorInr,
+          referenceType: 'campaign',
+          referenceId: String(collab.id),
+          description: `Dispute Released to Creator (Collab #${collab.id})`,
+          idempotencyKey: `dispute_creator_${dispute.id}`,
+        });
+
+        if (feeInr > 0) {
+          await recordBalancedLedgerTransfer({
+            debitAccountId: escrowAcc.id,
+            creditAccountId: platformAcc.id,
+            amountInr: feeInr,
+            referenceType: 'campaign',
+            referenceId: String(collab.id),
+            description: `Dispute Platform Fee (Collab #${collab.id})`,
+            idempotencyKey: `dispute_fee_${dispute.id}`,
+          });
+        }
+
+        await db
+          .update(collaborations)
+          .set({ status: 'completed', updatedAt: new Date() })
+          .where(eq(collaborations.id, collab.id));
+      } else {
+        const brandBilling = await getOrCreateLedgerAccount(brand.ownerUserId, 'brand_billing');
+        await recordBalancedLedgerTransfer({
+          debitAccountId: escrowAcc.id,
+          creditAccountId: brandBilling.id,
+          amountInr: collab.agreedAmountInr,
+          referenceType: 'campaign',
+          referenceId: String(collab.id),
+          description: `Dispute Refunded to Brand (Collab #${collab.id})`,
+          idempotencyKey: `dispute_refund_${dispute.id}`,
+        });
+
+        await db
+          .update(campaigns)
+          .set({ spentInr: sql`GREATEST(0, ${campaigns.spentInr} - ${collab.agreedAmountInr})` })
+          .where(eq(campaigns.id, collab.campaignId));
+
+        await db
+          .update(collaborations)
+          .set({ status: 'cancelled', updatedAt: new Date() })
+          .where(eq(collaborations.id, collab.id));
+      }
+
+      const [updated] = await db
+        .update(disputes)
+        .set({
+          status: 'resolved',
+          outcome,
+          resolutionNotes: resolutionNotes.slice(0, 500),
+          resolvedByUserId: req.dbUser!.id,
+        })
+        .where(eq(disputes.id, id))
+        .returning();
+
+      await db.insert(auditLogs).values({
+        actorUserId: req.dbUser!.id,
+        action: `dispute.${outcome}`,
+        entityType: 'dispute',
+        entityId: String(id),
+        details: { collaborationId: collab.id, resolutionNotes },
+      });
+
+      res.json({ dispute: updated });
+    } catch (err) {
+      console.error('Resolve dispute error:', err);
+      res.status(500).json({ error: 'Failed to resolve dispute.' });
     }
   },
 );

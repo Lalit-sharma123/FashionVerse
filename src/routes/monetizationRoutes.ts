@@ -12,6 +12,8 @@ import {
   notifications,
   payoutRequests,
   platformSettings,
+  posts,
+  products,
   stylingServices,
   stylists,
   subscriptionPlans,
@@ -104,6 +106,70 @@ monetizationRouter.post('/subscriptions/checkout', requireAuth, async (req: Auth
   } catch (err) {
     console.error('Subscription checkout error:', err);
     res.status(500).json({ error: 'Failed to process subscription checkout.' });
+  }
+});
+
+monetizationRouter.get('/subscriptions/history', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const subRows = await db
+      .select({
+        id: subscriptions.id,
+        status: subscriptions.status,
+        billingCycle: subscriptions.billingCycle,
+        currentPeriodEnd: subscriptions.currentPeriodEnd,
+        createdAt: subscriptions.createdAt,
+        planName: subscriptionPlans.name,
+        planSlug: subscriptionPlans.slug,
+        monthlyPriceInr: subscriptionPlans.monthlyPriceInr,
+        yearlyPriceInr: subscriptionPlans.yearlyPriceInr,
+      })
+      .from(subscriptions)
+      .innerJoin(subscriptionPlans, eq(subscriptions.planId, subscriptionPlans.id))
+      .where(eq(subscriptions.userId, user.id))
+      .orderBy(desc(subscriptions.createdAt))
+      .limit(12);
+
+    const billingAcc = await getOrCreateLedgerAccount(user.id, 'brand_billing');
+    const invoices = await db
+      .select()
+      .from(ledgerEntries)
+      .where(eq(ledgerEntries.accountId, billingAcc.id))
+      .orderBy(desc(ledgerEntries.createdAt))
+      .limit(20);
+
+    res.json({ subscriptions: subRows, invoices });
+  } catch (err) {
+    console.error('Subscription history error:', err);
+    res.status(500).json({ error: 'Failed to load billing history.' });
+  }
+});
+
+monetizationRouter.post('/subscriptions/cancel', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const [latest] = await db
+      .select()
+      .from(subscriptions)
+      .where(and(eq(subscriptions.userId, user.id), eq(subscriptions.status, 'active')))
+      .orderBy(desc(subscriptions.createdAt))
+      .limit(1);
+
+    if (!latest) {
+      res.status(404).json({ error: 'No active paid subscription found.' });
+      return;
+    }
+
+    const [cancelled] = await db
+      .update(subscriptions)
+      .set({ status: 'cancelled' })
+      .where(eq(subscriptions.id, latest.id))
+      .returning();
+
+    res.json({ subscription: cancelled });
+  } catch (err) {
+    console.error('Subscription cancel error:', err);
+    res.status(500).json({ error: 'Failed to cancel subscription.' });
   }
 });
 
@@ -467,6 +533,52 @@ monetizationRouter.post('/bookings/:id/complete', requireAuth, async (req: AuthR
   }
 });
 
+monetizationRouter.post('/bookings/:id/cancel', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const bookingId = Number(req.params.id);
+    const user = req.dbUser!;
+    const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
+    if (!booking) {
+      res.status(404).json({ error: 'Booking not found.' });
+      return;
+    }
+    const [stylist] = await db.select().from(stylists).where(eq(stylists.id, booking.stylistId)).limit(1);
+    const canCancel =
+      booking.clientUserId === user.id || (stylist && stylist.userId === user.id) || user.role === 'admin';
+    if (!canCancel) {
+      res.status(403).json({ error: 'Unauthorized to cancel this booking.' });
+      return;
+    }
+    if (!['pending', 'confirmed'].includes(booking.status)) {
+      res.status(400).json({ error: 'Only upcoming or pending bookings can be cancelled.' });
+      return;
+    }
+
+    const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow');
+    const clientBilling = await getOrCreateLedgerAccount(booking.clientUserId, 'brand_billing');
+    await recordBalancedLedgerTransfer({
+      debitAccountId: escrowAcc.id,
+      creditAccountId: clientBilling.id,
+      amountInr: booking.amountInr,
+      referenceType: 'booking',
+      referenceId: String(booking.id),
+      description: `Booking Cancelled Refund (#${booking.id})`,
+      idempotencyKey: `booking_cancel_refund_${booking.id}`,
+    });
+
+    const [updated] = await db
+      .update(bookings)
+      .set({ status: 'cancelled' })
+      .where(eq(bookings.id, booking.id))
+      .returning();
+
+    res.json({ booking: updated });
+  } catch (err) {
+    console.error('Cancel booking error:', err);
+    res.status(500).json({ error: 'Failed to cancel booking.' });
+  }
+});
+
 // --- REAL-TIME / DIRECT MESSAGING ---
 
 monetizationRouter.get('/messages/conversations', requireAuth, async (req: AuthRequest, res) => {
@@ -546,6 +658,7 @@ monetizationRouter.post('/messages/conversations', requireAuth, async (req: Auth
 monetizationRouter.get('/messages/:conversationId', requireAuth, async (req: AuthRequest, res) => {
   try {
     const conversationId = Number(req.params.conversationId);
+    const q = String(req.query.q || '').trim().toLowerCase();
     const [member] = await db
       .select()
       .from(conversationMembers)
@@ -562,12 +675,21 @@ monetizationRouter.get('/messages/:conversationId', requireAuth, async (req: Aut
       return;
     }
 
+    // Mark incoming messages read for this viewer
+    await db
+      .update(messages)
+      .set({ isRead: true })
+      .where(and(eq(messages.conversationId, conversationId), eq(messages.isRead, false)));
+
     const msgs = await db
       .select({
         id: messages.id,
         senderId: messages.senderId,
         senderName: users.displayName,
         content: messages.content,
+        sharedPostId: messages.sharedPostId,
+        sharedProductId: messages.sharedProductId,
+        isRead: messages.isRead,
         createdAt: messages.createdAt,
       })
       .from(messages)
@@ -575,7 +697,22 @@ monetizationRouter.get('/messages/:conversationId', requireAuth, async (req: Aut
       .where(eq(messages.conversationId, conversationId))
       .orderBy(messages.createdAt);
 
-    res.json({ messages: msgs });
+    const [allPosts, allProducts] = await Promise.all([
+      db.select({ id: posts.id, title: posts.title, imageUrl: posts.imageUrl }).from(posts),
+      db.select({ id: products.id, name: products.name, priceInr: products.priceInr, imageUrl: products.imageUrl }).from(products),
+    ]);
+    const postMap = new Map(allPosts.map((p) => [p.id, p]));
+    const productMap = new Map(allProducts.map((p) => [p.id, p]));
+
+    const enriched = msgs
+      .filter((m) => !q || m.content.toLowerCase().includes(q) || m.senderName.toLowerCase().includes(q))
+      .map((m) => ({
+        ...m,
+        sharedPost: m.sharedPostId ? postMap.get(m.sharedPostId) ?? null : null,
+        sharedProduct: m.sharedProductId ? productMap.get(m.sharedProductId) ?? null : null,
+      }));
+
+    res.json({ messages: enriched });
   } catch (err) {
     console.error('Messages fetch error:', err);
     res.status(500).json({ error: 'Failed to load messages.' });
@@ -586,8 +723,27 @@ monetizationRouter.post('/messages/:conversationId', requireAuth, async (req: Au
   try {
     const conversationId = Number(req.params.conversationId);
     const content = String(req.body?.content || '').trim();
-    if (!content) {
-      res.status(400).json({ error: 'Message content cannot be empty.' });
+    const sharedPostId = req.body?.sharedPostId ? Number(req.body.sharedPostId) : null;
+    const sharedProductId = req.body?.sharedProductId ? Number(req.body.sharedProductId) : null;
+
+    if (!content && !sharedPostId && !sharedProductId) {
+      res.status(400).json({ error: 'Message content or shared item is required.' });
+      return;
+    }
+
+    const [member] = await db
+      .select()
+      .from(conversationMembers)
+      .where(
+        and(
+          eq(conversationMembers.conversationId, conversationId),
+          eq(conversationMembers.userId, req.dbUser!.id),
+        ),
+      )
+      .limit(1);
+
+    if (!member) {
+      res.status(403).json({ error: 'Access denied to this conversation.' });
       return;
     }
 
@@ -596,7 +752,9 @@ monetizationRouter.post('/messages/:conversationId', requireAuth, async (req: Au
       .values({
         conversationId,
         senderId: req.dbUser!.id,
-        content: content.slice(0, 1000),
+        content: (content || (sharedPostId ? 'Shared a Lookbook post' : 'Shared a catalog piece')).slice(0, 1000),
+        sharedPostId,
+        sharedProductId,
       })
       .returning();
 

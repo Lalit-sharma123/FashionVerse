@@ -16,6 +16,7 @@ import {
   stylists,
   subscriptionPlans,
   subscriptions,
+  userSessions,
   users,
   verificationRequests,
   wardrobeItems,
@@ -75,6 +76,22 @@ authRouter.get('/me', requireAuth, async (req: AuthRequest, res) => {
       db.select({ id: follows.id }).from(follows).where(eq(follows.followingId, user.id)),
       db.select({ id: follows.id }).from(follows).where(eq(follows.followerId, user.id)),
     ]);
+
+    // Record/refresh login session history
+    const ua = String(req.headers['user-agent'] || 'Web Browser').slice(0, 140);
+    const ipHint = String(req.headers['x-forwarded-for'] || req.ip || 'session').split(',')[0].trim().slice(0, 64);
+    const latestSessions = await db
+      .select()
+      .from(userSessions)
+      .where(eq(userSessions.userId, user.id))
+      .orderBy(desc(userSessions.lastActiveAt))
+      .limit(1);
+    const latest = latestSessions[0];
+    if (!latest || latest.userAgent !== ua || Date.now() - new Date(latest.lastActiveAt).getTime() > 60 * 60 * 1000) {
+      await db.insert(userSessions).values({ userId: user.id, userAgent: ua, ipHint });
+    } else {
+      await db.update(userSessions).set({ lastActiveAt: new Date() }).where(eq(userSessions.id, latest.id));
+    }
 
     res.json({
       user: {
@@ -735,5 +752,37 @@ authRouter.post('/me/deactivate', requireAuth, async (req: AuthRequest, res) => 
   } catch (err) {
     console.error('Deactivate account error:', err);
     res.status(500).json({ error: 'Failed to deactivate account.' });
+  }
+});
+
+// Login & active session history
+authRouter.get('/me/sessions', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const sessions = await db
+      .select()
+      .from(userSessions)
+      .where(eq(userSessions.userId, req.dbUser!.id))
+      .orderBy(desc(userSessions.lastActiveAt))
+      .limit(10);
+    res.json({ sessions });
+  } catch (err) {
+    console.error('Sessions fetch error:', err);
+    res.status(500).json({ error: 'Failed to load session history.' });
+  }
+});
+
+// Permanent account deletion (cascades user-owned social & wardrobe records)
+authRouter.delete('/me', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    if (req.body?.confirmDelete !== true) {
+      res.status(400).json({ error: 'Account deletion must be explicitly confirmed.' });
+      return;
+    }
+    await db.delete(users).where(eq(users.id, user.id));
+    res.json({ deleted: true });
+  } catch (err) {
+    console.error('Delete account error:', err);
+    res.status(500).json({ error: 'Failed to delete account.' });
   }
 });

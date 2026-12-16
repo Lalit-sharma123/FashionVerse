@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Award, Flame, MessageSquare, Trophy, Users } from 'lucide-react';
+import { Award, Flame, MessageSquare, Plus, Trophy, Users } from 'lucide-react';
 import { authFetch, optionalAuthFetch } from '../lib/firebase.ts';
 import type {
   Community,
@@ -38,6 +38,9 @@ export function CommunityBattlesView({
       title: string;
       content: string;
       postType: string;
+      votesA: number;
+      votesB: number;
+      myVote: string | null;
       authorName: string;
       authorUsername: string;
     }>
@@ -47,6 +50,14 @@ export function CommunityBattlesView({
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+
+  // Create community form
+  const [showCreateComm, setShowCreateComm] = useState(false);
+  const [commName, setCommName] = useState('');
+  const [commDesc, setCommDesc] = useState('');
+  const [commCategory, setCommCategory] = useState('Minimalist');
+  const [commRules, setCommRules] = useState('Be respectful, constructive, and credit original creators.');
+  const [commPrivate, setCommPrivate] = useState(false);
 
   // Create discussion
   const [selectedCommunityId, setSelectedCommunityId] = useState<number>(0);
@@ -115,6 +126,36 @@ export function CommunityBattlesView({
     await loadData();
   };
 
+  const handleCreateCommunity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) {
+      onRequireSignIn();
+      return;
+    }
+    setError('');
+    const res = await authFetch('/api/v1/communities', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: commName,
+        description: commDesc,
+        category: commCategory,
+        rules: commRules,
+        isPrivate: commPrivate,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error || 'Could not create community.');
+      return;
+    }
+    setCommName('');
+    setCommDesc('');
+    setShowCreateComm(false);
+    setNotice(`Community "${data.community.name}" created.`);
+    await loadData();
+    if (data.community?.id) setSelectedCommunityId(data.community.id);
+  };
+
   const handlePostDiscussion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) {
@@ -132,6 +173,35 @@ export function CommunityBattlesView({
       setDiscTitle('');
       setDiscContent('');
     }
+  };
+
+  const handleVoteThread = async (postId: number, choice: 'A' | 'B') => {
+    if (!currentUser) {
+      onRequireSignIn();
+      return;
+    }
+    setError('');
+    const res = await authFetch(`/api/v1/community-posts/${postId}/vote`, {
+      method: 'POST',
+      body: JSON.stringify({ choice }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error || 'Could not record thread vote.');
+      return;
+    }
+    setDiscussions((prev) =>
+      prev.map((d) =>
+        d.id === postId
+          ? {
+              ...d,
+              votesA: data.discussion.votesA,
+              votesB: data.discussion.votesB,
+              myVote: data.myVote,
+            }
+          : d,
+      ),
+    );
   };
 
   const handleVote = async (battleId: number, choice: 'A' | 'B') => {
@@ -389,7 +459,77 @@ export function CommunityBattlesView({
       {/* Communities & Discussions */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-5 space-y-4">
-          <h3 className="font-editorial text-2xl font-semibold">Fashion Communities</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-editorial text-2xl font-semibold">Fashion Communities</h3>
+            <button
+              type="button"
+              onClick={() => setShowCreateComm((v) => !v)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-violet-700 text-white rounded-md"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {showCreateComm ? 'Close' : 'Create Community'}
+            </button>
+          </div>
+
+          {showCreateComm && (
+            <form
+              onSubmit={handleCreateCommunity}
+              className="p-4 bg-white dark:bg-[#141418] border border-violet-300 dark:border-violet-800 rounded-lg space-y-3"
+            >
+              <h4 className="font-editorial text-lg font-semibold">Launch a Style Community</h4>
+              <input
+                type="text"
+                required
+                value={commName}
+                onChange={(e) => setCommName(e.target.value)}
+                placeholder="Community Name (e.g. Jaipur Slow Textile Club)"
+                className="w-full px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <textarea
+                rows={2}
+                required
+                value={commDesc}
+                onChange={(e) => setCommDesc(e.target.value)}
+                placeholder="Focus, aesthetic, and what members share..."
+                className="w-full px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <select
+                  value={commCategory}
+                  onChange={(e) => setCommCategory(e.target.value)}
+                  className="px-2.5 py-1.5 rounded border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                >
+                  <option value="Minimalist">Minimalist</option>
+                  <option value="Streetwear">Streetwear</option>
+                  <option value="Sustainable">Sustainable</option>
+                  <option value="Ethnic">Ethnic</option>
+                  <option value="Luxury">Luxury</option>
+                </select>
+                <label className="inline-flex items-center gap-1.5 px-2">
+                  <input
+                    type="checkbox"
+                    checked={commPrivate}
+                    onChange={(e) => setCommPrivate(e.target.checked)}
+                  />
+                  <span>Private Group</span>
+                </label>
+              </div>
+              <input
+                type="text"
+                value={commRules}
+                onChange={(e) => setCommRules(e.target.value)}
+                placeholder="Community Rules..."
+                className="w-full px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <button
+                type="submit"
+                className="w-full py-2 text-xs font-medium bg-violet-700 text-white rounded-md"
+              >
+                Publish Community
+              </button>
+            </form>
+          )}
+
           <div className="space-y-3">
             {communities.map((c) => (
               <div
@@ -397,7 +537,10 @@ export function CommunityBattlesView({
                 className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2"
               >
                 <div className="flex items-center justify-between text-xs text-[#6E6963] dark:text-zinc-400">
-                  <span>{c.category}</span>
+                  <span>
+                    {c.category}
+                    {c.isPrivate ? ' · Private' : ''}
+                  </span>
                   <span className="inline-flex items-center gap-1 tabular-nums">
                     <Users className="w-3.5 h-3.5" />
                     {c.membersCount.toLocaleString('en-IN')}
@@ -405,6 +548,11 @@ export function CommunityBattlesView({
                 </div>
                 <h4 className="font-semibold text-sm">{c.name}</h4>
                 <p className="text-xs text-[#57524C] dark:text-zinc-400">{c.description}</p>
+                {c.rules && (
+                  <p className="text-[11px] text-[#6E6963] dark:text-zinc-400 bg-[#FAF8F5] dark:bg-zinc-900/70 px-2.5 py-1.5 rounded">
+                    Rules: {c.rules}
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={() => handleJoin(c.id)}
@@ -477,25 +625,56 @@ export function CommunityBattlesView({
           </form>
 
           <div className="space-y-3">
-            {discussions.map((d) => (
-              <div
-                key={d.id}
-                className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-1.5"
-              >
-                <p className="text-xs text-[#6E6963] dark:text-zinc-400">
-                  {d.postType.replaceAll('_', ' ')} ·{' '}
-                  <button
-                    type="button"
-                    onClick={() => onSelectUsername?.(d.authorUsername)}
-                    className="hover:text-violet-700 dark:hover:text-violet-400 underline"
-                  >
-                    {d.authorName} (@{d.authorUsername})
-                  </button>
-                </p>
-                <h5 className="font-semibold text-sm">{d.title}</h5>
-                <p className="text-xs text-[#57524C] dark:text-zinc-300">{d.content}</p>
-              </div>
-            ))}
+            {discussions.map((d) => {
+              const isVotable = d.postType === 'poll' || d.postType === 'rate_my_outfit';
+              return (
+                <div
+                  key={d.id}
+                  className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2"
+                >
+                  <p className="text-xs text-[#6E6963] dark:text-zinc-400">
+                    {d.postType.replaceAll('_', ' ')} ·{' '}
+                    <button
+                      type="button"
+                      onClick={() => onSelectUsername?.(d.authorUsername)}
+                      className="hover:text-violet-700 dark:hover:text-violet-400 underline"
+                    >
+                      {d.authorName} (@{d.authorUsername})
+                    </button>
+                  </p>
+                  <h5 className="font-semibold text-sm">{d.title}</h5>
+                  <p className="text-xs text-[#57524C] dark:text-zinc-300">{d.content}</p>
+                  {isVotable && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#EFEAE2] dark:border-zinc-800 text-xs">
+                      <button
+                        type="button"
+                        disabled={Boolean(d.myVote)}
+                        onClick={() => handleVoteThread(d.id, 'A')}
+                        className={`px-3 py-1 rounded border ${
+                          d.myVote === 'A'
+                            ? 'border-violet-700 bg-violet-700 text-white'
+                            : 'border-[#D7D0C5] dark:border-zinc-700 hover:bg-[#FAF8F5] dark:hover:bg-zinc-900'
+                        }`}
+                      >
+                        {d.postType === 'rate_my_outfit' ? 'Standout Look' : 'Option A'} ({d.votesA || 0})
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(d.myVote)}
+                        onClick={() => handleVoteThread(d.id, 'B')}
+                        className={`px-3 py-1 rounded border ${
+                          d.myVote === 'B'
+                            ? 'border-violet-700 bg-violet-700 text-white'
+                            : 'border-[#D7D0C5] dark:border-zinc-700 hover:bg-[#FAF8F5] dark:hover:bg-zinc-900'
+                        }`}
+                      >
+                        {d.postType === 'rate_my_outfit' ? 'Refine Styling' : 'Option B'} ({d.votesB || 0})
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>

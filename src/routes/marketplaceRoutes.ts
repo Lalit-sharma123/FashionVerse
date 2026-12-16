@@ -8,9 +8,11 @@ import {
   brandFollows,
   brands,
   campaignApplications,
+  campaignInvitations,
   campaigns,
   collaborations,
   creatorProfiles,
+  disputes,
   follows,
   notifications,
   platformSettings,
@@ -610,12 +612,292 @@ marketplaceRouter.post('/collaborations/:id/approve', requireAuth, async (req: A
   }
 });
 
+// --- CAMPAIGN INVITATIONS, DISPUTES & CANCELLATIONS ---
+
+marketplaceRouter.get('/invitations', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const ownedBrands = await db.select().from(brands).where(eq(brands.ownerUserId, user.id));
+    const ownedBrandIds = new Set(ownedBrands.map((b) => b.id));
+
+    const rows = await db
+      .select({
+        id: campaignInvitations.id,
+        campaignId: campaignInvitations.campaignId,
+        campaignTitle: campaigns.title,
+        brandId: campaignInvitations.brandId,
+        brandName: brands.name,
+        creatorId: campaignInvitations.creatorId,
+        creatorName: users.displayName,
+        creatorUsername: users.username,
+        message: campaignInvitations.message,
+        offeredRateInr: campaignInvitations.offeredRateInr,
+        status: campaignInvitations.status,
+        createdAt: campaignInvitations.createdAt,
+      })
+      .from(campaignInvitations)
+      .innerJoin(campaigns, eq(campaignInvitations.campaignId, campaigns.id))
+      .innerJoin(brands, eq(campaignInvitations.brandId, brands.id))
+      .innerJoin(users, eq(campaignInvitations.creatorId, users.id))
+      .orderBy(desc(campaignInvitations.createdAt));
+
+    const visible =
+      user.role === 'admin'
+        ? rows
+        : rows.filter((r) => r.creatorId === user.id || ownedBrandIds.has(r.brandId));
+
+    res.json({ invitations: visible });
+  } catch (err) {
+    console.error('Invitations fetch error:', err);
+    res.status(500).json({ error: 'Failed to load campaign invitations.' });
+  }
+});
+
+marketplaceRouter.post('/campaigns/:id/invite', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const campaignId = Number(req.params.id);
+    const user = req.dbUser!;
+    const { creatorId, message, offeredRateInr } = req.body ?? {};
+
+    const [campaign] = await db.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1);
+    if (!campaign) {
+      res.status(404).json({ error: 'Campaign not found.' });
+      return;
+    }
+
+    const [brand] = await db.select().from(brands).where(eq(brands.id, campaign.brandId)).limit(1);
+    if (!brand || (brand.ownerUserId !== user.id && user.role !== 'admin')) {
+      res.status(403).json({ error: 'Only the campaign brand owner can invite creators.' });
+      return;
+    }
+
+    const targetCreatorId = Number(creatorId);
+    const rate = Number(offeredRateInr || 15000);
+    if (!targetCreatorId || !Number.isFinite(rate) || rate <= 0) {
+      res.status(400).json({ error: 'Select a valid creator and positive offered rate.' });
+      return;
+    }
+
+    if (campaign.spentInr + rate > campaign.budgetInr) {
+      res.status(400).json({ error: 'Offered rate exceeds remaining campaign budget.' });
+      return;
+    }
+
+    const [created] = await db
+      .insert(campaignInvitations)
+      .values({
+        campaignId: campaign.id,
+        brandId: brand.id,
+        creatorId: targetCreatorId,
+        message: String(message || `We would love to collaborate with you on ${campaign.title}.`).slice(0, 500),
+        offeredRateInr: rate,
+        status: 'pending',
+      })
+      .returning();
+
+    await db.insert(notifications).values({
+      userId: targetCreatorId,
+      type: 'campaign',
+      title: 'Campaign Invitation Received',
+      body: `${brand.name} invited you to "${campaign.title}" for ₹${rate.toLocaleString('en-IN')}.`,
+    });
+
+    res.status(201).json({ invitation: created });
+  } catch (err) {
+    console.error('Campaign invite error:', err);
+    res.status(500).json({ error: 'Failed to send creator invitation.' });
+  }
+});
+
+marketplaceRouter.post('/invitations/:id/respond', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const user = req.dbUser!;
+    const action = req.body?.action === 'accepted' ? 'accepted' : 'declined';
+
+    const [inv] = await db.select().from(campaignInvitations).where(eq(campaignInvitations.id, id)).limit(1);
+    if (!inv || (inv.creatorId !== user.id && user.role !== 'admin')) {
+      res.status(403).json({ error: 'Only the invited creator can respond to this invitation.' });
+      return;
+    }
+    if (inv.status !== 'pending') {
+      res.status(400).json({ error: 'Invitation has already been responded to.' });
+      return;
+    }
+
+    if (action === 'declined') {
+      const [updated] = await db
+        .update(campaignInvitations)
+        .set({ status: 'declined' })
+        .where(eq(campaignInvitations.id, id))
+        .returning();
+      res.json({ invitation: updated });
+      return;
+    }
+
+    const [campaign] = await db.select().from(campaigns).where(eq(campaigns.id, inv.campaignId)).limit(1);
+    const [brand] = await db.select().from(brands).where(eq(brands.id, inv.brandId)).limit(1);
+    if (!campaign || !brand || campaign.spentInr + inv.offeredRateInr > campaign.budgetInr) {
+      res.status(400).json({ error: 'Campaign budget is no longer sufficient to accept this invitation.' });
+      return;
+    }
+
+    const [updatedInv] = await db
+      .update(campaignInvitations)
+      .set({ status: 'accepted' })
+      .where(eq(campaignInvitations.id, id))
+      .returning();
+
+    const [collab] = await db
+      .insert(collaborations)
+      .values({
+        campaignId: campaign.id,
+        brandId: brand.id,
+        creatorId: inv.creatorId,
+        agreedAmountInr: inv.offeredRateInr,
+        platformFeePct: campaign.platformFeePct,
+        status: 'active',
+      })
+      .returning();
+
+    await db
+      .update(campaigns)
+      .set({ spentInr: sql`${campaigns.spentInr} + ${inv.offeredRateInr}` })
+      .where(eq(campaigns.id, campaign.id));
+
+    const brandBilling = await getOrCreateLedgerAccount(brand.ownerUserId, 'brand_billing');
+    const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow');
+    await recordBalancedLedgerTransfer({
+      debitAccountId: brandBilling.id,
+      creditAccountId: escrowAcc.id,
+      amountInr: inv.offeredRateInr,
+      referenceType: 'campaign',
+      referenceId: String(collab.id),
+      description: `Invitation Accepted Escrow: ${campaign.title}`,
+      idempotencyKey: `collab_inv_fund_${collab.id}`,
+    });
+
+    await db.insert(notifications).values({
+      userId: brand.ownerUserId,
+      type: 'campaign',
+      title: 'Creator Accepted Invitation',
+      body: `${user.displayName} accepted your invitation to "${campaign.title}".`,
+    });
+
+    res.json({ invitation: updatedInv, collaboration: collab });
+  } catch (err) {
+    console.error('Respond invitation error:', err);
+    res.status(500).json({ error: 'Failed to respond to invitation.' });
+  }
+});
+
+marketplaceRouter.post('/collaborations/:id/dispute', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const collabId = Number(req.params.id);
+    const user = req.dbUser!;
+    const reason = String(req.body?.reason || '').trim();
+    if (!reason) {
+      res.status(400).json({ error: 'Please explain the reason for opening a dispute.' });
+      return;
+    }
+
+    const [collab] = await db.select().from(collaborations).where(eq(collaborations.id, collabId)).limit(1);
+    if (!collab) {
+      res.status(404).json({ error: 'Collaboration not found.' });
+      return;
+    }
+    const [brand] = await db.select().from(brands).where(eq(brands.id, collab.brandId)).limit(1);
+    const isParty = collab.creatorId === user.id || brand?.ownerUserId === user.id || user.role === 'admin';
+    if (!isParty) {
+      res.status(403).json({ error: 'Only collaboration participants can raise a dispute.' });
+      return;
+    }
+    if (collab.status === 'completed' || collab.status === 'cancelled') {
+      res.status(400).json({ error: 'Completed or cancelled collaborations cannot be disputed.' });
+      return;
+    }
+
+    const [createdDispute] = await db
+      .insert(disputes)
+      .values({
+        collaborationId: collab.id,
+        raisedByUserId: user.id,
+        reason: reason.slice(0, 600),
+        status: 'open',
+      })
+      .returning();
+
+    const [updatedCollab] = await db
+      .update(collaborations)
+      .set({ status: 'disputed', updatedAt: new Date() })
+      .where(eq(collaborations.id, collab.id))
+      .returning();
+
+    res.status(201).json({ dispute: createdDispute, collaboration: updatedCollab });
+  } catch (err) {
+    console.error('Collaboration dispute error:', err);
+    res.status(500).json({ error: 'Failed to raise collaboration dispute.' });
+  }
+});
+
+marketplaceRouter.post('/collaborations/:id/cancel', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const collabId = Number(req.params.id);
+    const user = req.dbUser!;
+    const [collab] = await db.select().from(collaborations).where(eq(collaborations.id, collabId)).limit(1);
+    if (!collab) {
+      res.status(404).json({ error: 'Collaboration not found.' });
+      return;
+    }
+    const [brand] = await db.select().from(brands).where(eq(brands.id, collab.brandId)).limit(1);
+    const canCancel = collab.creatorId === user.id || brand?.ownerUserId === user.id || user.role === 'admin';
+    if (!canCancel) {
+      res.status(403).json({ error: 'Unauthorized to cancel this collaboration.' });
+      return;
+    }
+    if (!['active', 'submitted'].includes(collab.status)) {
+      res.status(400).json({ error: 'Only active or submitted collaborations can be cancelled directly.' });
+      return;
+    }
+
+    const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow');
+    const brandBilling = await getOrCreateLedgerAccount(brand.ownerUserId, 'brand_billing');
+    await recordBalancedLedgerTransfer({
+      debitAccountId: escrowAcc.id,
+      creditAccountId: brandBilling.id,
+      amountInr: collab.agreedAmountInr,
+      referenceType: 'campaign',
+      referenceId: String(collab.id),
+      description: `Collaboration Cancelled Escrow Refund (#${collab.id})`,
+      idempotencyKey: `collab_cancel_refund_${collab.id}`,
+    });
+
+    await db
+      .update(campaigns)
+      .set({ spentInr: sql`GREATEST(0, ${campaigns.spentInr} - ${collab.agreedAmountInr})` })
+      .where(eq(campaigns.id, collab.campaignId));
+
+    const [updated] = await db
+      .update(collaborations)
+      .set({ status: 'cancelled', updatedAt: new Date() })
+      .where(eq(collaborations.id, collab.id))
+      .returning();
+
+    res.json({ collaboration: updated });
+  } catch (err) {
+    console.error('Cancel collaboration error:', err);
+    res.status(500).json({ error: 'Failed to cancel collaboration.' });
+  }
+});
+
 // --- PRODUCTS, WISHLISTS & AFFILIATE COMMERCE ---
 
 marketplaceRouter.get('/products', optionalAuth, async (req: AuthRequest, res) => {
   try {
     await ensureSeeded();
     const category = String(req.query.category || 'All');
+    const color = String(req.query.color || 'All');
+    const brandIdFilter = Number(req.query.brandId || 0);
     const rows = await db
       .select({
         id: products.id,
@@ -638,10 +920,12 @@ marketplaceRouter.get('/products', optionalAuth, async (req: AuthRequest, res) =
       .innerJoin(brands, eq(products.brandId, brands.id))
       .orderBy(desc(products.clicksCount));
 
-    const filtered =
-      category !== 'All'
-        ? rows.filter((p) => p.category.toLowerCase() === category.toLowerCase())
-        : rows;
+    const filtered = rows.filter((p) => {
+      if (category !== 'All' && p.category.toLowerCase() !== category.toLowerCase()) return false;
+      if (brandIdFilter > 0 && p.brandId !== brandIdFilter) return false;
+      if (color !== 'All' && !(p.colors || []).some((c) => c.toLowerCase().includes(color.toLowerCase()))) return false;
+      return true;
+    });
 
     let wishlistSet = new Set<number>();
     if (req.dbUser) {
@@ -699,6 +983,39 @@ marketplaceRouter.post('/products', requireAuth, async (req: AuthRequest, res) =
   } catch (err) {
     console.error('Create product error:', err);
     res.status(500).json({ error: 'Failed to create product.' });
+  }
+});
+
+marketplaceRouter.patch('/products/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const productId = Number(req.params.id);
+    const user = req.dbUser!;
+    const [existing] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    const [brand] = await db.select().from(brands).where(eq(brands.id, existing.brandId)).limit(1);
+    if ((!brand || brand.ownerUserId !== user.id) && user.role !== 'admin') {
+      res.status(403).json({ error: 'Only the product brand owner can edit inventory.' });
+      return;
+    }
+
+    const { inStock, priceInr, discountPct } = req.body ?? {};
+    const [updated] = await db
+      .update(products)
+      .set({
+        inStock: typeof inStock === 'boolean' ? inStock : existing.inStock,
+        priceInr: typeof priceInr === 'number' && priceInr > 0 ? priceInr : existing.priceInr,
+        discountPct: typeof discountPct === 'number' ? Math.max(0, Math.min(80, discountPct)) : existing.discountPct,
+      })
+      .where(eq(products.id, productId))
+      .returning();
+
+    res.json({ product: updated });
+  } catch (err) {
+    console.error('Update product error:', err);
+    res.status(500).json({ error: 'Failed to update product.' });
   }
 });
 

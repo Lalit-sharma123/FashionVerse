@@ -10,6 +10,7 @@ import {
   postBookmarks,
   postComments,
   postLikes,
+  postReactions,
   posts,
   products,
   reports,
@@ -26,8 +27,11 @@ socialRouter.get('/feed', optionalAuth, async (req: AuthRequest, res) => {
     const tab = String(req.query.tab || 'for-you');
     const category = String(req.query.category || 'All');
     const hashtag = String(req.query.hashtag || '').trim().toLowerCase();
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit || 15)));
+    const offset = Math.max(0, Number(req.query.offset || 0));
 
     const wantDrafts = tab === 'drafts' && Boolean(req.dbUser);
+    const now = new Date();
 
     const allPosts = await db
       .select({
@@ -36,13 +40,19 @@ socialRouter.get('/feed', optionalAuth, async (req: AuthRequest, res) => {
         title: posts.title,
         caption: posts.caption,
         imageUrl: posts.imageUrl,
+        mediaUrls: posts.mediaUrls,
+        videoUrl: posts.videoUrl,
         category: posts.category,
         hashtags: posts.hashtags,
         taggedProductIds: posts.taggedProductIds,
+        taggedCreatorUsernames: posts.taggedCreatorUsernames,
+        taggedBrandNames: posts.taggedBrandNames,
         isSponsored: posts.isSponsored,
         sponsorBrandName: posts.sponsorBrandName,
         location: posts.location,
         repostOfPostId: posts.repostOfPostId,
+        visibility: posts.visibility,
+        scheduledAt: posts.scheduledAt,
         status: posts.status,
         likesCount: posts.likesCount,
         commentsCount: posts.commentsCount,
@@ -58,21 +68,47 @@ socialRouter.get('/feed', optionalAuth, async (req: AuthRequest, res) => {
       })
       .from(posts)
       .innerJoin(users, eq(posts.authorId, users.id))
-      .where(wantDrafts ? and(eq(posts.authorId, req.dbUser!.id), eq(posts.status, 'draft')) : eq(posts.status, 'published'))
+      .where(
+        wantDrafts
+          ? and(eq(posts.authorId, req.dbUser!.id), inArray(posts.status, ['draft', 'scheduled']))
+          : inArray(posts.status, ['published', 'scheduled']),
+      )
       .orderBy(desc(posts.createdAt))
-      .limit(60);
+      .limit(100);
 
-    // Exclude blocked users if signed in
+    // Exclude blocked users and un-triggered scheduled or private posts
     let blockedSet = new Set<number>();
+    let followingIds = new Set<number>();
     if (req.dbUser) {
-      const blocks = await db
-        .select({ blockedId: blockedUsers.blockedId })
-        .from(blockedUsers)
-        .where(eq(blockedUsers.blockerId, req.dbUser.id));
+      const [blocks, fRows] = await Promise.all([
+        db
+          .select({ blockedId: blockedUsers.blockedId })
+          .from(blockedUsers)
+          .where(eq(blockedUsers.blockerId, req.dbUser.id)),
+        db
+          .select({ followingId: follows.followingId })
+          .from(follows)
+          .where(eq(follows.followerId, req.dbUser.id)),
+      ]);
       blockedSet = new Set(blocks.map((b) => b.blockedId));
+      followingIds = new Set(fRows.map((f) => f.followingId));
     }
 
-    let filtered = allPosts.filter((p) => !blockedSet.has(p.authorId));
+    let filtered = allPosts.filter((p) => {
+      if (blockedSet.has(p.authorId)) return false;
+      if (!wantDrafts) {
+        if (p.status === 'scheduled' && (!p.scheduledAt || new Date(p.scheduledAt) > now)) {
+          return false;
+        }
+        if (
+          p.visibility === 'private' &&
+          (!req.dbUser || (req.dbUser.id !== p.authorId && !followingIds.has(p.authorId) && req.dbUser.role !== 'admin'))
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
 
     if (category && category !== 'All') {
       filtered = filtered.filter((p) => p.category.toLowerCase() === category.toLowerCase());
@@ -85,13 +121,9 @@ socialRouter.get('/feed', optionalAuth, async (req: AuthRequest, res) => {
     }
 
     if (tab === 'following' && req.dbUser) {
-      const followRows = await db
-        .select({ followingId: follows.followingId })
-        .from(follows)
-        .where(eq(follows.followerId, req.dbUser.id));
-      const followingSet = new Set(followRows.map((f) => f.followingId));
-      followingSet.add(req.dbUser.id);
-      filtered = filtered.filter((p) => followingSet.has(p.authorId));
+      const allowedAuthors = new Set(followingIds);
+      allowedAuthors.add(req.dbUser.id);
+      filtered = filtered.filter((p) => allowedAuthors.has(p.authorId));
     } else if (tab === 'trending') {
       filtered = [...filtered].sort(
         (a, b) =>
@@ -113,19 +145,32 @@ socialRouter.get('/feed', optionalAuth, async (req: AuthRequest, res) => {
       });
     }
 
+    const totalCount = filtered.length;
+    const paged = filtered.slice(offset, offset + limit);
+    const hasMore = offset + limit < totalCount;
+
     let likedIds = new Set<number>();
     let bookmarkedIds = new Set<number>();
-    let followingIds = new Set<number>();
+    const myReactionsMap = new Map<number, string>();
+    const reactionCountsMap = new Map<number, Record<string, number>>();
 
-    if (req.dbUser) {
-      const fRows = await db
-        .select({ followingId: follows.followingId })
-        .from(follows)
-        .where(eq(follows.followerId, req.dbUser.id));
-      followingIds = new Set(fRows.map((f) => f.followingId));
+    if (paged.length > 0) {
+      const postIds = paged.map((p) => p.id);
+      const allReacts = await db
+        .select({ postId: postReactions.postId, userId: postReactions.userId, emoji: postReactions.emoji })
+        .from(postReactions)
+        .where(inArray(postReactions.postId, postIds));
 
-      if (filtered.length > 0) {
-        const postIds = filtered.map((p) => p.id);
+      for (const r of allReacts) {
+        const bucket = reactionCountsMap.get(r.postId) || {};
+        bucket[r.emoji] = (bucket[r.emoji] || 0) + 1;
+        reactionCountsMap.set(r.postId, bucket);
+        if (req.dbUser && r.userId === req.dbUser.id) {
+          myReactionsMap.set(r.postId, r.emoji);
+        }
+      }
+
+      if (req.dbUser) {
         const [likes, saves] = await Promise.all([
           db
             .select({ postId: postLikes.postId })
@@ -188,15 +233,19 @@ socialRouter.get('/feed', optionalAuth, async (req: AuthRequest, res) => {
     const productMap = new Map(catalog.map((p) => [p.id, p]));
 
     res.json({
-      posts: filtered.map((p) => ({
+      posts: paged.map((p) => ({
         ...p,
         isLiked: likedIds.has(p.id),
         isBookmarked: bookmarkedIds.has(p.id),
         isFollowingAuthor: followingIds.has(p.authorId),
+        reactionsSummary: reactionCountsMap.get(p.id) || {},
+        myReaction: myReactionsMap.get(p.id) || null,
         taggedProducts: (p.taggedProductIds || [])
           .map((pid) => productMap.get(pid))
           .filter(Boolean),
       })),
+      hasMore,
+      totalCount,
       trendingHashtags,
       recommendedCreators,
     });
@@ -213,12 +262,18 @@ socialRouter.post('/posts', requireAuth, async (req: AuthRequest, res) => {
       title,
       caption,
       imageUrl,
+      mediaUrls,
+      videoUrl,
       category,
       hashtags,
       taggedProductIds,
+      taggedCreatorUsernames,
+      taggedBrandNames,
       isSponsored,
       sponsorBrandName,
       location,
+      visibility,
+      scheduledAt,
       status,
     } = req.body ?? {};
 
@@ -227,7 +282,8 @@ socialRouter.post('/posts', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    const postStatus = status === 'draft' ? 'draft' : 'published';
+    const postStatus =
+      status === 'draft' ? 'draft' : status === 'scheduled' && scheduledAt ? 'scheduled' : 'published';
 
     const [created] = await db
       .insert(posts)
@@ -236,12 +292,22 @@ socialRouter.post('/posts', requireAuth, async (req: AuthRequest, res) => {
         title: String(title).slice(0, 140),
         caption: String(caption).slice(0, 1000),
         imageUrl: String(imageUrl || '/src/assets/images/look_minimal_monochrome_1797397571025.jpg'),
+        mediaUrls: Array.isArray(mediaUrls) ? mediaUrls.slice(0, 5).map(String) : [],
+        videoUrl: typeof videoUrl === 'string' ? videoUrl.slice(0, 300) : '',
         category: String(category || 'Streetwear'),
         hashtags: Array.isArray(hashtags) ? hashtags.slice(0, 8) : [],
         taggedProductIds: Array.isArray(taggedProductIds) ? taggedProductIds.map(Number) : [],
+        taggedCreatorUsernames: Array.isArray(taggedCreatorUsernames)
+          ? taggedCreatorUsernames.slice(0, 8).map((u) => String(u).replace(/^@/, '').trim())
+          : [],
+        taggedBrandNames: Array.isArray(taggedBrandNames)
+          ? taggedBrandNames.slice(0, 8).map(String)
+          : [],
         isSponsored: Boolean(isSponsored),
         sponsorBrandName: isSponsored ? String(sponsorBrandName || '').slice(0, 80) : '',
         location: String(location || user.location || '').slice(0, 80),
+        visibility: visibility === 'private' ? 'private' : 'public',
+        scheduledAt: scheduledAt ? new Date(String(scheduledAt)) : null,
         status: postStatus,
       })
       .returning();
@@ -274,7 +340,7 @@ socialRouter.put('/posts/:id', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    const { title, caption, category, hashtags, status, taggedProductIds } = req.body ?? {};
+    const { title, caption, category, hashtags, status, taggedProductIds, visibility } = req.body ?? {};
     const [updated] = await db
       .update(posts)
       .set({
@@ -283,7 +349,8 @@ socialRouter.put('/posts/:id', requireAuth, async (req: AuthRequest, res) => {
         category: typeof category === 'string' ? category : existing.category,
         hashtags: Array.isArray(hashtags) ? hashtags.slice(0, 8) : existing.hashtags,
         taggedProductIds: Array.isArray(taggedProductIds) ? taggedProductIds.map(Number) : existing.taggedProductIds,
-        status: status === 'draft' || status === 'published' ? status : existing.status,
+        visibility: visibility === 'private' || visibility === 'public' ? visibility : existing.visibility,
+        status: status === 'draft' || status === 'published' || status === 'scheduled' ? status : existing.status,
         updatedAt: new Date(),
       })
       .where(eq(posts.id, postId))
@@ -408,11 +475,55 @@ socialRouter.post('/posts/:id/like', requireAuth, async (req: AuthRequest, res) 
   }
 });
 
+socialRouter.post('/posts/:id/react', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const postId = Number(req.params.id);
+    const user = req.dbUser!;
+    const emoji = String(req.body?.emoji || '').trim();
+    const allowed = ['🔥', '✨', '💜', '👏'];
+    if (!allowed.includes(emoji)) {
+      res.status(400).json({ error: 'Choose a valid fashion reaction emoji.' });
+      return;
+    }
+
+    const existing = await db
+      .select()
+      .from(postReactions)
+      .where(and(eq(postReactions.postId, postId), eq(postReactions.userId, user.id)))
+      .limit(1);
+
+    let myReaction: string | null = emoji;
+    if (existing.length > 0 && existing[0].emoji === emoji) {
+      await db
+        .delete(postReactions)
+        .where(and(eq(postReactions.postId, postId), eq(postReactions.userId, user.id)));
+      myReaction = null;
+    } else if (existing.length > 0) {
+      await db
+        .update(postReactions)
+        .set({ emoji })
+        .where(and(eq(postReactions.postId, postId), eq(postReactions.userId, user.id)));
+    } else {
+      await db.insert(postReactions).values({ postId, userId: user.id, emoji });
+    }
+
+    const allReacts = await db.select().from(postReactions).where(eq(postReactions.postId, postId));
+    const reactionsSummary: Record<string, number> = {};
+    for (const r of allReacts) {
+      reactionsSummary[r.emoji] = (reactionsSummary[r.emoji] || 0) + 1;
+    }
+    res.json({ myReaction, reactionsSummary });
+  } catch (err) {
+    console.error('Post react error:', err);
+    res.status(500).json({ error: 'Failed to update reaction.' });
+  }
+});
+
 socialRouter.post('/posts/:id/bookmark', requireAuth, async (req: AuthRequest, res) => {
   try {
     const postId = Number(req.params.id);
     const user = req.dbUser!;
-    const collectionName = String(req.body?.collectionName || 'Saved Looks');
+    const collectionName = String(req.body?.collectionName || 'Saved Looks').slice(0, 60);
 
     const existing = await db
       .select()
@@ -421,6 +532,15 @@ socialRouter.post('/posts/:id/bookmark', requireAuth, async (req: AuthRequest, r
       .limit(1);
 
     if (existing.length > 0) {
+      if (req.body?.collectionName && existing[0].collectionName !== collectionName) {
+        await db
+          .update(postBookmarks)
+          .set({ collectionName })
+          .where(and(eq(postBookmarks.postId, postId), eq(postBookmarks.userId, user.id)));
+        const [p] = await db.select().from(posts).where(eq(posts.id, postId)).limit(1);
+        res.json({ bookmarked: true, savesCount: p?.savesCount ?? 1, collectionName });
+        return;
+      }
       await db
         .delete(postBookmarks)
         .where(and(eq(postBookmarks.postId, postId), eq(postBookmarks.userId, user.id)));
@@ -439,7 +559,7 @@ socialRouter.post('/posts/:id/bookmark', requireAuth, async (req: AuthRequest, r
       .set({ savesCount: sql`${posts.savesCount} + 1` })
       .where(eq(posts.id, postId))
       .returning();
-    res.json({ bookmarked: true, savesCount: updated?.savesCount ?? 1 });
+    res.json({ bookmarked: true, savesCount: updated?.savesCount ?? 1, collectionName });
   } catch (err) {
     console.error('Bookmark error:', err);
     res.status(500).json({ error: 'Failed to update bookmark.' });
@@ -572,6 +692,7 @@ socialRouter.post('/users/:id/follow', requireAuth, async (req: AuthRequest, res
 socialRouter.get('/bookmarks', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.dbUser!;
+    const collectionFilter = String(req.query.collection || '').trim();
     const rows = await db
       .select({
         id: posts.id,
@@ -589,7 +710,12 @@ socialRouter.get('/bookmarks', requireAuth, async (req: AuthRequest, res) => {
       .where(eq(postBookmarks.userId, user.id))
       .orderBy(desc(postBookmarks.createdAt));
 
-    res.json({ bookmarks: rows });
+    const collections = Array.from(new Set(rows.map((r) => r.collectionName)));
+    const filtered = collectionFilter && collectionFilter !== 'All'
+      ? rows.filter((r) => r.collectionName === collectionFilter)
+      : rows;
+
+    res.json({ bookmarks: filtered, collections });
   } catch (err) {
     console.error('Bookmarks error:', err);
     res.status(500).json({ error: 'Failed to load saved collections.' });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Camera, Sparkles, Wand2 } from 'lucide-react';
+import { BookmarkPlus, Camera, Clock, Sparkles, Wand2 } from 'lucide-react';
 import { authFetch } from '../lib/firebase.ts';
 import type { Product, UserProfile } from '../types/fashionverse.ts';
 
@@ -8,10 +8,21 @@ interface AiStylistViewProps {
   onRequireSignIn: () => void;
 }
 
+interface AiHistoryEntry {
+  id: number;
+  feature: string;
+  promptSummary: string;
+  creditsUsed: number;
+  createdAt: string;
+}
+
 export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewProps) {
   const [mode, setMode] = useState<'chat' | 'generator' | 'analyzer' | 'tryon'>('chat');
   const [creditsBalance, setCreditsBalance] = useState<number>(25);
+  const [aiHistory, setAiHistory] = useState<AiHistoryEntry[]>([]);
   const [loading, setLoading] = useState(false);
+  const [savingAction, setSavingAction] = useState(false);
+  const [savedNotice, setSavedNotice] = useState('');
   const [error, setError] = useState('');
 
   // Chat
@@ -69,6 +80,17 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
     disclaimer: string;
   } | null>(null);
 
+  const refreshCreditsAndHistory = () => {
+    if (!currentUser) return;
+    authFetch('/api/v1/ai/credits')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.credits) setCreditsBalance(d.credits.balance);
+        if (Array.isArray(d.history)) setAiHistory(d.history);
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     fetch('/api/v1/products')
       .then((r) => r.json())
@@ -79,14 +101,7 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
       })
       .catch(() => {});
 
-    if (currentUser) {
-      authFetch('/api/v1/ai/credits')
-        .then((r) => r.json())
-        .then((d) => {
-          if (d.credits) setCreditsBalance(d.credits.balance);
-        })
-        .catch(() => {});
-    }
+    refreshCreditsAndHistory();
   }, [currentUser?.id]);
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -132,6 +147,7 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
       if (!res.ok) throw new Error(data.error || 'AI Stylist error.');
       setChatResult(data.result);
       if (typeof data.remainingCredits === 'number') setCreditsBalance(data.remainingCredits);
+      refreshCreditsAndHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Request failed.');
     } finally {
@@ -147,6 +163,7 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
     }
     setLoading(true);
     setError('');
+    setSavedNotice('');
     try {
       const res = await authFetch('/api/v1/ai/outfits/generate', {
         method: 'POST',
@@ -162,10 +179,34 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
       if (!res.ok) throw new Error(data.error || 'Outfit generator failed.');
       setGenResult(data.result);
       if (typeof data.remainingCredits === 'number') setCreditsBalance(data.remainingCredits);
+      refreshCreditsAndHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Request failed.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveGenLookToStudio = async () => {
+    if (!genResult) return;
+    setSavingAction(true);
+    setSavedNotice('');
+    try {
+      const res = await authFetch('/api/v1/outfits', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: genResult.lookTitle,
+          occasion,
+          season: weather,
+          itemIds: [],
+          notes: `${genResult.primaryOutfit} · Footwear: ${genResult.footwear} · Accessories: ${genResult.accessories.join(', ')} · ${genResult.stylingNotes}`,
+        }),
+      });
+      if (res.ok) {
+        setSavedNotice('Look saved to Wardrobe -> Outfit Studio.');
+      }
+    } finally {
+      setSavingAction(false);
     }
   };
 
@@ -190,6 +231,7 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
       if (!res.ok) throw new Error(data.error || 'Outfit analysis failed.');
       setAnalysisResult(data.result);
       if (typeof data.remainingCredits === 'number') setCreditsBalance(data.remainingCredits);
+      refreshCreditsAndHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Request failed.');
     } finally {
@@ -205,6 +247,7 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
     }
     setLoading(true);
     setError('');
+    setSavedNotice('');
     try {
       const res = await authFetch('/api/v1/ai/virtual-tryon', {
         method: 'POST',
@@ -220,10 +263,35 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
       if (!res.ok) throw new Error(data.error || 'Virtual try-on failed.');
       setTryOnResult(data);
       if (typeof data.remainingCredits === 'number') setCreditsBalance(data.remainingCredits);
+      refreshCreditsAndHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Request failed.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSaveTryOnDraft = async () => {
+    if (!tryOnResult) return;
+    setSavingAction(true);
+    setSavedNotice('');
+    try {
+      const res = await authFetch('/api/v1/posts', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: `Try-On Note: ${tryOnResult.product.name}`,
+          caption: `${tryOnNotes ? `${tryOnNotes}\n\n` : ''}${tryOnResult.previewGuidance.constructiveSuggestions.join(' ')}`,
+          imageUrl: tryOnResult.product.imageUrl,
+          category: tryOnResult.product.category || 'Minimal',
+          status: 'draft',
+          taggedBrandNames: [tryOnResult.product.brandName].filter(Boolean),
+        }),
+      });
+      if (res.ok) {
+        setSavedNotice('Try-on styling notes saved as a Draft Look in your Feed studio.');
+      }
+    } finally {
+      setSavingAction(false);
     }
   };
 
@@ -281,6 +349,12 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
       {error && (
         <div className="p-4 border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-sm text-red-800 dark:text-red-300 rounded-md">
           {error}
+        </div>
+      )}
+
+      {savedNotice && (
+        <div className="p-3 border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-xs text-emerald-800 dark:text-emerald-300 rounded-md">
+          {savedNotice}
         </div>
       )}
 
@@ -455,6 +529,17 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
                   </p>
                   <p className="text-[#6E6963] dark:text-zinc-400">{genResult.stylingNotes}</p>
                 </div>
+                <div className="pt-3 border-t border-[#EFEAE2] dark:border-zinc-800">
+                  <button
+                    type="button"
+                    disabled={savingAction}
+                    onClick={handleSaveGenLookToStudio}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-violet-700 text-white rounded-md disabled:opacity-60"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    Save to Outfit Studio
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="p-12 text-center border border-[#E7E2DA] dark:border-zinc-800 rounded-lg bg-white dark:bg-[#141418]">
@@ -614,6 +699,17 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
                 <p className="text-xs text-[#6E6963] dark:text-zinc-400 pt-3 border-t border-[#EFEAE2] dark:border-zinc-800">
                   {tryOnResult.disclaimer}
                 </p>
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    disabled={savingAction}
+                    onClick={handleSaveTryOnDraft}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-violet-700 text-white rounded-md disabled:opacity-60"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    Save Try-On Notes as Draft Look
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="p-12 text-center border border-[#E7E2DA] dark:border-zinc-800 rounded-lg bg-white dark:bg-[#141418]">
@@ -623,6 +719,32 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
                 </p>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Recent AI Styling History */}
+      {currentUser && aiHistory.length > 0 && (
+        <div className="p-6 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+          <div className="flex items-center gap-2">
+            <Clock className="w-4 h-4 text-violet-700 dark:text-violet-400" />
+            <h3 className="font-editorial text-xl font-semibold">Recent AI Styling History</h3>
+          </div>
+          <div className="divide-y divide-[#EFEAE2] dark:divide-zinc-800 text-xs">
+            {aiHistory.map((item) => (
+              <div key={item.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <span className="font-mono text-[11px] text-violet-700 dark:text-violet-400 mr-2">
+                    {item.feature}
+                  </span>
+                  <span className="text-[#57524C] dark:text-zinc-300">{item.promptSummary}</span>
+                </div>
+                <span className="font-mono text-[11px] text-[#6E6963] dark:text-zinc-400 shrink-0">
+                  -{item.creditsUsed} credit{item.creditsUsed > 1 ? 's' : ''} ·{' '}
+                  {new Date(item.createdAt).toLocaleDateString('en-IN')}
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       )}

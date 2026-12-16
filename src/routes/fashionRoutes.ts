@@ -6,6 +6,7 @@ import {
   communities,
   communityMembers,
   communityPosts,
+  communityVotes,
   fashionBattles,
   outfitCalendar,
   outfits,
@@ -36,7 +37,20 @@ fashionRouter.get('/wardrobe', requireAuth, async (req: AuthRequest, res) => {
 
 fashionRouter.post('/wardrobe/items', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { name, category, brand, color, size, priceInr, imageUrl, tags } = req.body ?? {};
+    const {
+      name,
+      category,
+      brand,
+      color,
+      size,
+      priceInr,
+      imageUrl,
+      tags,
+      purchaseDate,
+      collectionName,
+      aiClassified,
+      isAvailable,
+    } = req.body ?? {};
     if (!name || !category) {
       res.status(400).json({ error: 'Item name and category are required.' });
       return;
@@ -53,6 +67,10 @@ fashionRouter.post('/wardrobe/items', requireAuth, async (req: AuthRequest, res)
         priceInr: Number(priceInr || 0),
         imageUrl: String(imageUrl || ''),
         tags: Array.isArray(tags) ? tags.slice(0, 8) : [],
+        purchaseDate: String(purchaseDate || '').slice(0, 30),
+        collectionName: String(collectionName || 'Main Closet').slice(0, 60),
+        aiClassified: Boolean(aiClassified),
+        isAvailable: isAvailable !== false,
       })
       .returning();
     res.status(201).json({ item: created });
@@ -65,7 +83,18 @@ fashionRouter.post('/wardrobe/items', requireAuth, async (req: AuthRequest, res)
 fashionRouter.patch('/wardrobe/items/:id', requireAuth, async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
-    const { isFavorite, incrementWear, isAvailable, category, color } = req.body ?? {};
+    const {
+      isFavorite,
+      incrementWear,
+      isAvailable,
+      category,
+      color,
+      name,
+      brand,
+      size,
+      priceInr,
+      collectionName,
+    } = req.body ?? {};
     const [existing] = await db
       .select()
       .from(wardrobeItems)
@@ -85,6 +114,11 @@ fashionRouter.patch('/wardrobe/items/:id', requireAuth, async (req: AuthRequest,
         wearCount: incrementWear ? existing.wearCount + 1 : existing.wearCount,
         category: typeof category === 'string' ? category : existing.category,
         color: typeof color === 'string' ? color : existing.color,
+        name: typeof name === 'string' && name.trim() ? name.slice(0, 120) : existing.name,
+        brand: typeof brand === 'string' ? brand.slice(0, 80) : existing.brand,
+        size: typeof size === 'string' ? size.slice(0, 20) : existing.size,
+        priceInr: typeof priceInr === 'number' ? priceInr : existing.priceInr,
+        collectionName: typeof collectionName === 'string' ? collectionName.slice(0, 60) : existing.collectionName,
       })
       .where(eq(wardrobeItems.id, id))
       .returning();
@@ -153,6 +187,66 @@ fashionRouter.post('/outfits', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
+fashionRouter.post('/outfits/:id/publish', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const outfitId = Number(req.params.id);
+    const user = req.dbUser!;
+    const [outfit] = await db
+      .select()
+      .from(outfits)
+      .where(and(eq(outfits.id, outfitId), eq(outfits.userId, user.id)))
+      .limit(1);
+
+    if (!outfit) {
+      res.status(404).json({ error: 'Outfit not found.' });
+      return;
+    }
+
+    const userCloset = await db.select().from(wardrobeItems).where(eq(wardrobeItems.userId, user.id));
+    const chosen = userCloset.filter((i) => (outfit.itemIds || []).includes(i.id));
+    const coverImg =
+      chosen.find((c) => c.imageUrl)?.imageUrl || '/src/assets/images/look_minimal_monochrome_1797397571025.jpg';
+
+    const pieceLine = chosen.length > 0 ? chosen.map((c) => `${c.name} (${c.brand})`).join(' + ') : 'Curated studio capsule';
+    const [createdPost] = await db
+      .insert(posts)
+      .values({
+        authorId: user.id,
+        title: outfit.title,
+        caption: `${outfit.occasion} · ${outfit.season} Lookbook — Styled from my Wardrobe: ${pieceLine}. ${outfit.notes}`,
+        imageUrl: coverImg,
+        mediaUrls: chosen.map((c) => c.imageUrl).filter(Boolean).slice(0, 4),
+        category: outfit.occasion === 'Streetwear' ? 'Streetwear' : 'Minimalist',
+        hashtags: ['#OutfitStudio', `#${outfit.occasion.replace(/\s+/g, '')}`],
+        location: user.location,
+        status: 'published',
+      })
+      .returning();
+
+    const [updatedOutfit] = await db
+      .update(outfits)
+      .set({ isPublished: true })
+      .where(eq(outfits.id, outfitId))
+      .returning();
+
+    res.status(201).json({ outfit: updatedOutfit, post: createdPost });
+  } catch (err) {
+    console.error('Publish outfit error:', err);
+    res.status(500).json({ error: 'Failed to publish outfit to feed.' });
+  }
+});
+
+fashionRouter.delete('/outfits/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    await db.delete(outfits).where(and(eq(outfits.id, id), eq(outfits.userId, req.dbUser!.id)));
+    res.json({ deleted: true });
+  } catch (err) {
+    console.error('Delete outfit error:', err);
+    res.status(500).json({ error: 'Failed to delete outfit.' });
+  }
+});
+
 fashionRouter.get('/calendar', requireAuth, async (req: AuthRequest, res) => {
   try {
     const rows = await db
@@ -202,6 +296,19 @@ fashionRouter.post('/calendar', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
+fashionRouter.delete('/calendar/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    await db
+      .delete(outfitCalendar)
+      .where(and(eq(outfitCalendar.id, id), eq(outfitCalendar.userId, req.dbUser!.id)));
+    res.json({ deleted: true });
+  } catch (err) {
+    console.error('Delete calendar entry error:', err);
+    res.status(500).json({ error: 'Failed to remove calendar plan.' });
+  }
+});
+
 // --- COMMUNITIES & FASHION BATTLES ---
 
 fashionRouter.get('/communities', optionalAuth, async (req: AuthRequest, res) => {
@@ -210,12 +317,20 @@ fashionRouter.get('/communities', optionalAuth, async (req: AuthRequest, res) =>
     const list = await db.select().from(communities).orderBy(desc(communities.membersCount));
 
     let joinedIds = new Set<number>();
+    let myVotesMap = new Map<number, string>();
     if (req.dbUser) {
-      const memberships = await db
-        .select({ communityId: communityMembers.communityId })
-        .from(communityMembers)
-        .where(eq(communityMembers.userId, req.dbUser.id));
+      const [memberships, votes] = await Promise.all([
+        db
+          .select({ communityId: communityMembers.communityId })
+          .from(communityMembers)
+          .where(eq(communityMembers.userId, req.dbUser.id)),
+        db
+          .select({ communityPostId: communityVotes.communityPostId, choice: communityVotes.choice })
+          .from(communityVotes)
+          .where(eq(communityVotes.userId, req.dbUser.id)),
+      ]);
       joinedIds = new Set(memberships.map((m) => m.communityId));
+      myVotesMap = new Map(votes.map((v) => [v.communityPostId, v.choice]));
     }
 
     const discussions = await db
@@ -234,11 +349,11 @@ fashionRouter.get('/communities', optionalAuth, async (req: AuthRequest, res) =>
       .from(communityPosts)
       .innerJoin(users, eq(communityPosts.authorId, users.id))
       .orderBy(desc(communityPosts.createdAt))
-      .limit(30);
+      .limit(40);
 
     res.json({
       communities: list.map((c) => ({ ...c, isMember: joinedIds.has(c.id) })),
-      discussions,
+      discussions: discussions.map((d) => ({ ...d, myVote: myVotesMap.get(d.id) ?? null })),
     });
   } catch (err) {
     console.error('Communities fetch error:', err);
@@ -248,7 +363,7 @@ fashionRouter.get('/communities', optionalAuth, async (req: AuthRequest, res) =>
 
 fashionRouter.post('/communities', requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { name, description, category, isPrivate } = req.body ?? {};
+    const { name, description, category, isPrivate, rules } = req.body ?? {};
     if (!name || !description) {
       res.status(400).json({ error: 'Community name and description are required.' });
       return;
@@ -261,6 +376,7 @@ fashionRouter.post('/communities', requireAuth, async (req: AuthRequest, res) =>
         name: String(name).slice(0, 80),
         description: String(description).slice(0, 300),
         category: String(category || 'Streetwear'),
+        rules: String(rules || 'Be respectful, constructive, and credit original creators.').slice(0, 400),
         isPrivate: Boolean(isPrivate),
         creatorId: req.dbUser!.id,
         membersCount: 1,
@@ -344,11 +460,50 @@ fashionRouter.post('/communities/:id/posts', requireAuth, async (req: AuthReques
         ...created,
         authorName: req.dbUser!.displayName,
         authorUsername: req.dbUser!.username,
+        myVote: null,
       },
     });
   } catch (err) {
     console.error('Create community post error:', err);
     res.status(500).json({ error: 'Failed to publish community discussion.' });
+  }
+});
+
+fashionRouter.post('/community-posts/:id/vote', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const postId = Number(req.params.id);
+    const choice = String(req.body?.choice || '');
+    if (choice !== 'A' && choice !== 'B') {
+      res.status(400).json({ error: 'Choice must be A or B.' });
+      return;
+    }
+
+    const existing = await db
+      .select()
+      .from(communityVotes)
+      .where(and(eq(communityVotes.communityPostId, postId), eq(communityVotes.userId, req.dbUser!.id)))
+      .limit(1);
+
+    if (existing.length > 0) {
+      res.status(409).json({ error: 'You already voted on this thread.' });
+      return;
+    }
+
+    await db.insert(communityVotes).values({ communityPostId: postId, userId: req.dbUser!.id, choice });
+    const [updated] = await db
+      .update(communityPosts)
+      .set(
+        choice === 'A'
+          ? { votesA: sql`${communityPosts.votesA} + 1` }
+          : { votesB: sql`${communityPosts.votesB} + 1` },
+      )
+      .where(eq(communityPosts.id, postId))
+      .returning();
+
+    res.json({ discussion: updated, myVote: choice });
+  } catch (err) {
+    console.error('Community poll vote error:', err);
+    res.status(500).json({ error: 'Failed to record vote.' });
   }
 });
 

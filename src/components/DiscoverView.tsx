@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowLeftRight,
   Camera,
   ExternalLink,
   Heart,
@@ -47,8 +48,12 @@ export function DiscoverView({
   const [creators, setCreators] = useState<CreatorDirectoryItem[]>([]);
   const [brands, setBrands] = useState<BrandItem[]>([]);
   const [categoryFilter, setCategoryFilter] = useState('All');
+  const [colorFilter, setColorFilter] = useState('All');
+  const [brandFilter, setBrandFilter] = useState('');
   const [sortOrder, setSortOrder] = useState<'popular' | 'price-asc' | 'price-desc'>('popular');
   const [maxPriceInr, setMaxPriceInr] = useState<number>(0);
+  const [compareProductIds, setCompareProductIds] = useState<number[]>([]);
+  const [showCompareModal, setShowCompareModal] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<{
@@ -85,8 +90,13 @@ export function DiscoverView({
   } | null>(null);
 
   const loadData = async () => {
+    const prodParams = new URLSearchParams();
+    prodParams.set('category', categoryFilter);
+    if (colorFilter !== 'All') prodParams.set('color', colorFilter);
+    if (brandFilter) prodParams.set('brandId', brandFilter);
+
     const [prodRes, creatorRes, brandRes] = await Promise.all([
-      optionalAuthFetch(`/api/v1/products?category=${encodeURIComponent(categoryFilter)}`),
+      optionalAuthFetch(`/api/v1/products?${prodParams.toString()}`),
       optionalAuthFetch(
         `/api/v1/creators?minFollowers=${minFollowers}&niche=${encodeURIComponent(nicheQuery)}`,
       ),
@@ -104,7 +114,15 @@ export function DiscoverView({
 
   useEffect(() => {
     void loadData();
-  }, [categoryFilter, minFollowers, nicheQuery, currentUser?.id]);
+  }, [categoryFilter, colorFilter, brandFilter, minFollowers, nicheQuery, currentUser?.id]);
+
+  const toggleCompareProduct = (productId: number) => {
+    setCompareProductIds((prev) => {
+      if (prev.includes(productId)) return prev.filter((id) => id !== productId);
+      if (prev.length >= 3) return [...prev.slice(1), productId];
+      return [...prev, productId];
+    });
+  };
 
   const handleGlobalSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -410,7 +428,33 @@ export function DiscoverView({
               ))}
             </div>
 
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <select
+                value={colorFilter}
+                onChange={(e) => setColorFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-md border border-[#E7E2DA] dark:border-zinc-800 bg-white dark:bg-[#141418]"
+              >
+                <option value="All">All Colors</option>
+                <option value="Sand">Sand</option>
+                <option value="Black">Black</option>
+                <option value="Ivory">Ivory</option>
+                <option value="Crimson">Crimson</option>
+                <option value="Emerald">Emerald</option>
+                <option value="Slate">Slate</option>
+                <option value="Navy">Navy</option>
+              </select>
+              <select
+                value={brandFilter}
+                onChange={(e) => setBrandFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-md border border-[#E7E2DA] dark:border-zinc-800 bg-white dark:bg-[#141418]"
+              >
+                <option value="">All Fashion Houses</option>
+                {brands.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
               <select
                 value={maxPriceInr}
                 onChange={(e) => setMaxPriceInr(Number(e.target.value))}
@@ -431,6 +475,31 @@ export function DiscoverView({
               </select>
             </div>
           </div>
+
+          {compareProductIds.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-md border border-violet-300 dark:border-violet-800 bg-violet-50/70 dark:bg-violet-950/30 text-xs">
+              <span>
+                {compareProductIds.length} piece{compareProductIds.length > 1 ? 's' : ''} selected for side-by-side comparison (max 3).
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCompareModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-violet-700 text-white font-medium rounded"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  Compare Selected ({compareProductIds.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompareProductIds([])}
+                  className="px-2.5 py-1.5 text-[#57524C] dark:text-zinc-300 underline"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
 
           {affiliateNotice && (
             <div
@@ -495,6 +564,17 @@ export function DiscoverView({
                         {product.discountPct > 0 ? ` (${product.discountPct}% off)` : ''}
                       </span>
                       <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => toggleCompareProduct(product.id)}
+                          className={`px-2 py-1 text-[11px] border rounded ${
+                            compareProductIds.includes(product.id)
+                              ? 'border-violet-700 bg-violet-700 text-white'
+                              : 'border-[#E7E2DA] dark:border-zinc-700 hover:bg-[#FAF8F5] dark:hover:bg-zinc-900'
+                          }`}
+                        >
+                          {compareProductIds.includes(product.id) ? 'Comparing' : 'Compare'}
+                        </button>
                         <button
                           type="button"
                           onClick={() => openProductDetail(product)}
@@ -933,6 +1013,55 @@ export function DiscoverView({
                   ))
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Side-by-Side Product Comparison Modal */}
+      {showCompareModal && compareProductIds.length > 0 && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-4xl bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="font-editorial text-2xl font-semibold">Side-by-Side Catalog Comparison</h3>
+              <button
+                type="button"
+                onClick={() => setShowCompareModal(false)}
+                className="p-1.5 rounded-md hover:bg-[#EFEAE2] dark:hover:bg-zinc-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {compareProductIds
+                .map((id) => products.find((p) => p.id === id))
+                .filter((p): p is Product => Boolean(p))
+                .map((p) => (
+                  <div
+                    key={p.id}
+                    className="border border-[#E7E2DA] dark:border-zinc-800 rounded-lg overflow-hidden flex flex-col"
+                  >
+                    <div className="aspect-[4/3] bg-[#EFEAE2] dark:bg-zinc-900">
+                      <MediaImage src={p.imageUrl} alt={p.name} className="w-full h-full object-cover" />
+                    </div>
+                    <div className="p-4 space-y-2 text-xs">
+                      <p className="text-[#6E6963] dark:text-zinc-400">
+                        {p.brandName} · {p.category}
+                      </p>
+                      <h4 className="font-semibold text-sm">{p.name}</h4>
+                      <p className="font-mono font-semibold text-base">
+                        ₹{p.priceInr.toLocaleString('en-IN')}
+                        {p.discountPct > 0 ? ` (${p.discountPct}% off)` : ''}
+                      </p>
+                      <div className="pt-2 border-t border-[#EFEAE2] dark:border-zinc-800 space-y-1">
+                        <p>Colors: {p.colors?.join(', ') || 'Standard'}</p>
+                        <p>Sizes: {p.sizes?.join(', ') || 'Standard'}</p>
+                        <p>Availability: {p.inStock === false ? 'Waitlist' : 'In Stock'}</p>
+                        <p>Popularity: {p.clicksCount} merchant clicks</p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
             </div>
           </div>
         </div>

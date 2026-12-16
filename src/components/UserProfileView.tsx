@@ -144,6 +144,15 @@ export function UserProfileView({
   const [directoryList, setDirectoryList] = useState<UserSummaryCard[]>([]);
   const [listFilter, setListFilter] = useState('');
   const [notice, setNotice] = useState('');
+  const [personalAnalytics, setPersonalAnalytics] = useState<{
+    followersCount: number;
+    followingCount: number;
+    postsCount: number;
+    totalViews: number;
+    totalLikes: number;
+    totalSaves: number;
+    totalComments: number;
+  } | null>(null);
 
   // Edit post state
   const [editingPostId, setEditingPostId] = useState<number | null>(null);
@@ -168,6 +177,13 @@ export function UserProfileView({
       if (flwrRes.ok) setFollowersList((await flwrRes.json()).users || []);
       if (flwgRes.ok) setFollowingList((await flwgRes.json()).users || []);
       if (dirRes.ok) setDirectoryList((await dirRes.json()).users || []);
+
+      if (currentUser && currentUser.username.toLowerCase() === username.toLowerCase()) {
+        const aRes = await authFetch('/api/v1/profiles/me/analytics');
+        if (aRes.ok) setPersonalAnalytics(await aRes.json());
+      } else {
+        setPersonalAnalytics(null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load profile.');
     } finally {
@@ -567,6 +583,32 @@ export function UserProfileView({
               {profile.badges.map((b) => (
                 <span key={b}>· {b}</span>
               ))}
+            </div>
+          )}
+
+          {isOwnProfile && personalAnalytics && (
+            <div className="pt-4 border-t border-[#EFEAE2] dark:border-zinc-800 space-y-2">
+              <p className="text-[11px] uppercase tracking-wider font-semibold text-[#6E6963] dark:text-zinc-400">
+                Personal Lookbook Analytics
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                {[
+                  { label: 'Total Views', value: personalAnalytics.totalViews },
+                  { label: 'Total Likes', value: personalAnalytics.totalLikes },
+                  { label: 'Total Saves', value: personalAnalytics.totalSaves },
+                  { label: 'Total Comments', value: personalAnalytics.totalComments },
+                ].map((metric) => (
+                  <div
+                    key={metric.label}
+                    className="p-3 rounded-md bg-[#FAF8F5] dark:bg-zinc-900 border border-[#EFEAE2] dark:border-zinc-800"
+                  >
+                    <p className="text-[#6E6963] dark:text-zinc-400">{metric.label}</p>
+                    <p className="font-mono text-lg font-semibold tabular-nums mt-0.5">
+                      {metric.value.toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

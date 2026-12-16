@@ -69,14 +69,20 @@ export interface FeedPost {
   title: string;
   caption: string;
   imageUrl: string;
+  mediaUrls?: string[];
+  videoUrl?: string;
   category: string;
   hashtags: string[];
   taggedProductIds: number[];
+  taggedCreatorUsernames?: string[];
+  taggedBrandNames?: string[];
   taggedProducts?: Product[];
   isSponsored: boolean;
   sponsorBrandName: string;
   location?: string;
   repostOfPostId?: number | null;
+  visibility?: string;
+  scheduledAt?: string | null;
   status?: string;
   likesCount: number;
   commentsCount: number;
@@ -92,6 +98,8 @@ export interface FeedPost {
   isLiked?: boolean;
   isBookmarked?: boolean;
   isFollowingAuthor?: boolean;
+  reactionsSummary?: Record<string, number>;
+  myReaction?: string | null;
 }
 
 export interface WardrobeItem {
@@ -107,6 +115,9 @@ export interface WardrobeItem {
   isFavorite: boolean;
   wearCount: number;
   isAvailable: boolean;
+  aiClassified?: boolean;
+  purchaseDate?: string;
+  collectionName?: string;
 }
 
 export interface OutfitRecord {
@@ -116,6 +127,7 @@ export interface OutfitRecord {
   season: string;
   itemIds: number[];
   notes: string;
+  collageLayout?: Array<{ itemId: number; x: number; y: number; scale: number }>;
   isPublished: boolean;
   createdAt: string;
 }
@@ -135,6 +147,7 @@ export interface Community {
   name: string;
   description: string;
   category: string;
+  rules?: string;
   isPrivate: boolean;
   membersCount: number;
   isMember?: boolean;

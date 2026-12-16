@@ -10,6 +10,7 @@ import {
   runAiOutfitImageAnalysis,
   runAiStylistChat,
   runAiVisualSearch,
+  runAiWardrobeClassify,
 } from '../services/aiService.ts';
 import { getOrCreateLedgerAccount, recordBalancedLedgerTransfer } from '../services/ledgerService.ts';
 
@@ -265,6 +266,38 @@ aiRouter.post('/virtual-tryon', requireAuth, async (req: AuthRequest, res) => {
   } catch (err) {
     console.error('Virtual try-on error:', err);
     const msg = err instanceof Error ? err.message : 'Virtual try-on failed.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+aiRouter.post('/wardrobe/classify', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = req.dbUser!;
+    const { base64Image, mimeType, description } = req.body ?? {};
+    if (!base64Image && !description) {
+      res.status(400).json({ error: 'Provide a garment image or short description to auto-classify.' });
+      return;
+    }
+
+    const classification = await runAiWardrobeClassify({
+      base64Image: base64Image ? String(base64Image) : undefined,
+      mimeType: mimeType ? String(mimeType) : undefined,
+      description: String(description || 'Garment photo upload'),
+    });
+
+    const remainingCredits = await consumeAiCredit(user.id, 1);
+    await logAiRequest(
+      user.id,
+      'wardrobe_classify',
+      1,
+      String(description || classification.suggestedName),
+      classification as unknown as Record<string, unknown>,
+    );
+
+    res.json({ classification, remainingCredits });
+  } catch (err) {
+    console.error('AI Wardrobe classify error:', err);
+    const msg = err instanceof Error ? err.message : 'Garment classification failed.';
     res.status(500).json({ error: msg });
   }
 });
