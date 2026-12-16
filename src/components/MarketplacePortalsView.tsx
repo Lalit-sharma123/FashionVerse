@@ -16,7 +16,7 @@ import {
   TicketCheck,
   Wallet,
 } from 'lucide-react';
-import { authFetch, optionalAuthFetch } from '../lib/firebase.ts';
+import { authFetch, optionalAuthFetch } from '../lib/auth.ts';
 import type {
   AdCampaign,
   AgencyClient,

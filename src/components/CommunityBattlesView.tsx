@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Award, Calendar, Check, Flame, MapPin, MessageSquare, Plus, Trophy, Users, X } from 'lucide-react';
-import { authFetch, optionalAuthFetch } from '../lib/firebase.ts';
+import { authFetch, optionalAuthFetch } from '../lib/auth.ts';
 import type {
   Community,
   FashionBattle,

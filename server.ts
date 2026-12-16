@@ -12,6 +12,7 @@ import { monetizationRouter } from './src/routes/monetizationRoutes.ts';
 import { aiRouter } from './src/routes/aiRoutes.ts';
 import { adminRouter } from './src/routes/adminRoutes.ts';
 import { mediaRouter } from './src/routes/mediaRoutes.ts';
+import { sessionRouter } from './src/routes/sessionRoutes.ts';
 import { UPLOAD_DIR } from './src/services/uploadService.ts';
 import { aiRateLimiter, writeRateLimiter } from './src/middleware/rateLimit.ts';
 import { fashionVerseOpenApiSpec } from './src/lib/openapi.ts';
@@ -56,6 +57,7 @@ async function startServer() {
   });
 
   // Modular REST API v1
+  app.use('/api/v1/auth', sessionRouter);
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1', authRouter);
   app.use('/api/v1', socialRouter);

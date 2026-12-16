@@ -1,4 +1,4 @@
-import { authFetch } from './firebase.ts';
+import { authFetch } from './auth.ts';
 
 const MAX_EDGE = 1440;
 

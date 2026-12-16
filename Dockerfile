@@ -15,7 +15,7 @@ ENV NODE_ENV=production PORT=3000 UPLOAD_DIR=/app/uploads
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-COPY package.json package-lock.json server.ts tsconfig.json firebase-applet-config.json metadata.json ./
+COPY package.json package-lock.json server.ts tsconfig.json metadata.json ./
 COPY src ./src
 RUN mkdir -p /app/uploads && chown -R node:node /app
 USER node

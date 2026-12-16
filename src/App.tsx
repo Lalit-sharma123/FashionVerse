@@ -1,5 +1,4 @@
 import { useEffect, useState, type ComponentType } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
 import {
   Compass,
   Home,
@@ -15,7 +14,7 @@ import {
   Sun,
   User,
 } from 'lucide-react';
-import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase.ts';
+import { authFetch, getToken, logOut, onSessionChange } from './lib/auth.ts';
 import type { UserProfile } from './types/fashionverse.ts';
 import { FeedView } from './components/FeedView.tsx';
 import { DiscoverView } from './components/DiscoverView.tsx';
@@ -27,6 +26,7 @@ import { UserProfileView } from './components/UserProfileView.tsx';
 import { OnboardingModal } from './components/OnboardingModal.tsx';
 import { MediaImage } from './components/MediaImage.tsx';
 import { MessagesView } from './components/MessagesView.tsx';
+import { AuthModal } from './components/AuthModal.tsx';
 
 type SectionId = 'feed' | 'discover' | 'wardrobe' | 'ai-stylist' | 'marketplace' | 'messages' | 'profile';
 type Portal = 'creator' | 'brand' | 'stylists' | 'community' | 'messages' | 'admin';
@@ -51,6 +51,7 @@ export default function App() {
   const [aiCreditsBalance, setAiCreditsBalance] = useState(25);
   const [authReady, setAuthReady] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [marketplacePortal, setMarketplacePortal] = useState<Portal>('creator');
   const [portalKey, setPortalKey] = useState(0);
@@ -86,25 +87,17 @@ export default function App() {
   };
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      if (fbUser) {
-        await loadAccount();
-      } else {
-        setCurrentUser(null);
-      }
-      setAuthReady(true);
+    if (getToken()) void loadAccount().finally(() => setAuthReady(true));
+    else setAuthReady(true);
+    return onSessionChange((signedIn) => {
+      if (signedIn) void loadAccount();
+      else setCurrentUser(null);
     });
-    return () => unsub();
   }, []);
 
   const handleSignIn = async () => {
     setAuthError('');
-    try {
-      await signInWithGoogle();
-      await loadAccount();
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign-in was cancelled or failed.');
-    }
+    setAuthOpen(true);
   };
 
   const handleSignOut = async () => {
@@ -150,9 +143,16 @@ export default function App() {
     setComposeRequest((n) => n + 1);
   };
 
-  const ownProfile = () => openUserProfile(currentUser?.username || 'ananyamehta');
+  const ownProfile = () => {
+    // Without sign-in there is no "own" profile to show; ask to sign in instead of opening a demo account.
+    if (!currentUser) {
+      void handleSignIn();
+      return;
+    }
+    openUserProfile(currentUser.username);
+  };
   const onMessages = section === 'messages';
-  const onOwnProfile = section === 'profile' && viewedUsername === (currentUser?.username || 'ananyamehta');
+  const onOwnProfile = section === 'profile' && Boolean(currentUser) && viewedUsername === currentUser?.username;
 
   const primaryNav: NavEntry[] = [
     { key: 'home', label: 'Home', icon: Home, active: section === 'feed', onClick: () => go('feed') },
@@ -419,6 +419,12 @@ export default function App() {
           {avatar('w-6 h-6', onOwnProfile && Boolean(currentUser))}
         </button>
       </nav>
+
+      <AuthModal
+        open={authOpen && !currentUser}
+        onClose={() => setAuthOpen(false)}
+        onSignedIn={() => setAuthOpen(false)}
+      />
 
       {currentUser && (
         <>

@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { authFetch } from '../lib/firebase.ts';
+import { authFetch } from '../lib/auth.ts';
 import type {
   CalendarEntry,
   OutfitRecord,
@@ -126,7 +126,7 @@ export function WardrobeView({ currentUser, onRequireSignIn }: WardrobeViewProps
           onClick={onRequireSignIn}
           className="px-5 py-2.5 text-xs font-medium bg-violet-700 text-white rounded-md"
         >
-          Sign in with Google
+          Sign in
         </button>
       </div>
     );

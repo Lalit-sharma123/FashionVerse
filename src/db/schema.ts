@@ -1014,3 +1014,23 @@ export const storyViews = pgTable(
   },
   (table) => [uniqueIndex('story_views_unique').on(table.storyId, table.viewerId)],
 );
+
+// ==========================================
+// EMAIL + PASSWORD SIGN-IN (kept apart from `users` so hashes never leave the auth code)
+// ==========================================
+
+export const userCredentials = pgTable('user_credentials', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  email: text('email').notNull().unique(), // stored lower-case
+  passwordHash: text('password_hash').notNull(),
+  // Bumped on "sign out everywhere" and password change; tokens carrying an older value stop working.
+  sessionVersion: integer('session_version').default(1).notNull(),
+  failedAttempts: integer('failed_attempts').default(0).notNull(),
+  lockedUntil: timestamp('locked_until'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});

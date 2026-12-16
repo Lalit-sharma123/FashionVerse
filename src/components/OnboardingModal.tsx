@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
-import { authFetch } from '../lib/firebase.ts';
+import { authFetch } from '../lib/auth.ts';
 import type { UserProfile } from '../types/fashionverse.ts';
 
 interface OnboardingModalProps {

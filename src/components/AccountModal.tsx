@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { LifeBuoy, LogOut, Moon, Shield, Sparkles, Sun, Tag, User, X } from 'lucide-react';
-import { authFetch } from '../lib/firebase.ts';
+import { authFetch } from '../lib/auth.ts';
 import type { SubscriptionPlan, SupportTicket, UserProfile } from '../types/fashionverse.ts';
 
 interface AccountModalProps {

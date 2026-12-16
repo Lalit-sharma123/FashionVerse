@@ -21,7 +21,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { authFetch, optionalAuthFetch } from '../lib/firebase.ts';
+import { authFetch, optionalAuthFetch } from '../lib/auth.ts';
 import type { UserProfile, UserSummaryCard, WardrobeItem } from '../types/fashionverse.ts';
 import { MediaImage } from './MediaImage.tsx';
 import { uploadImage } from '../lib/uploads.ts';

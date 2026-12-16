@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BadgeCheck, Loader2, MessageCircle, Search, Send, SquarePen, X } from 'lucide-react';
-import { authFetch } from '../lib/firebase.ts';
+import { authFetch } from '../lib/auth.ts';
 import type { UserProfile } from '../types/fashionverse.ts';
 import { MediaImage } from './MediaImage.tsx';
 

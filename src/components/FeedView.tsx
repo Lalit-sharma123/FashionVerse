@@ -19,7 +19,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { authFetch, optionalAuthFetch } from '../lib/firebase.ts';
+import { authFetch, optionalAuthFetch } from '../lib/auth.ts';
 import type { FeedPost, Product, UserProfile } from '../types/fashionverse.ts';
 import { MediaImage } from './MediaImage.tsx';
 import { StoriesBar } from './Stories.tsx';

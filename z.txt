@@ -38,3 +38,63 @@ cp backend/.env.example backend/.env    # API settings: secrets, payments, LLM_*
 docker compose up -d --build
 
 
+####################
+Run everything with Docker (recommended)
+First time only, copy the settings files and fill in your GPU model URLs:
+
+
+cp .env.example .env
+cp backend/.env.example backend/.env
+Start (or rebuild after code changes):
+
+
+docker compose up -d --build
+Day-to-day:
+
+
+docker compose ps                         # see what's running
+docker compose logs -f web api worker     # follow logs (Ctrl+C to exit)
+docker compose restart web                # restart one service
+docker compose down                       # stop everything (your data is kept)
+docker compose down -v                    # stop and DELETE all data and uploaded photos
+Rebuild only one side after changes:
+
+
+docker compose up -d --build web          # frontend / web app
+docker compose up -d --build api worker beat   # Python backend
+Optional AI services (only needed if you aren't using your own GPU models):
+
+
+docker compose --profile ai up -d
+If ports 3000 or 8000 are already in use:
+
+
+WEB_PORT=4000 API_PORT=9000 docker compose up -d
+Point it at your GPU models
+In both .env and backend/.env, set the LLM_* lines:
+
+Models on this same machine: use http://host.docker.internal:<port>/v1. Don't use localhost; inside a container it means the container itself.
+Models on another server: use http://<server-ip>:<port>/v1.
+Then apply the change:
+
+
+docker compose up -d
+Run without Docker (for development)
+Web app (needs the Postgres container fashionverse-pg running):
+
+
+npm install
+npm run db:push        # creates or updates the database tables
+npm run dev            # http://localhost:3000
+Your current .env points at the Docker database, so to use the local one, set DATABASE_URL=postgres://fashionverse:fashionverse@localhost:55432/fashionverse_web in .env.
+
+Backend, in a second terminal:
+
+
+cd backend
+uv sync
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload      # http://localhost:8000
+backend/.env also needs local database and Redis addresses for this. The Docker stack's Postgres and Redis aren't reachable from your machine; see backend/README.md for the local setup.
+
+Signing in with Google only works when you open the site as http://localhost:3000. If you use the machine's IP address, add that IP under Authorized domains in the Firebase console first.

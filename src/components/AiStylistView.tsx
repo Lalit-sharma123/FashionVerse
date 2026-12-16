@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BookmarkPlus, Camera, Clock, Sparkles, Wand2 } from 'lucide-react';
-import { authFetch } from '../lib/firebase.ts';
+import { authFetch } from '../lib/auth.ts';
 import type { Product, UserProfile } from '../types/fashionverse.ts';
 
 interface AiStylistViewProps {

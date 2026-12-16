@@ -12,7 +12,7 @@ export const fashionVerseOpenApiSpec = {
       BearerAuth: {
         type: 'http',
         scheme: 'bearer',
-        bearerFormat: 'Firebase ID Token',
+        bearerFormat: 'JWT',
       },
     },
   },
