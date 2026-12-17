@@ -12,17 +12,22 @@ import {
   type ChartRow,
   type SizeChart,
 } from '../services/fitService.ts';
+import { measurementWarnings, rangeError } from '../lib/fitPlausibility.ts';
 
 export const fitRouter = Router();
 
-const RANGES = {
-  heightCm: [120, 220, 'Height'],
-  weightKg: [30, 200, 'Weight'],
-  chestCm: [50, 170, 'Chest'],
-  waistCm: [50, 170, 'Waist'],
-  hipCm: [50, 170, 'Hip'],
-} as const;
+const CHART_KEYS = ['chest', 'waist', 'hip', 'shoulder', 'sleeve', 'inseam', 'length'];
+
+// Limits live in src/lib/fitPlausibility.ts (shared with the profile editor).
+const RANGES = { heightCm: 1, weightKg: 1, chestCm: 1, waistCm: 1, hipCm: 1 } as const;
 type RangeKey = keyof typeof RANGES;
+
+/**
+ * Extra measurements for Advanced Fit & Size Intelligence. Unlike RANGES they are only changed
+ * when the request includes the key, so older clients that do not send them keep the saved values.
+ */
+const EXTRA_RANGES = { shoulderCm: 1, inseamCm: 1, sleeveCm: 1 } as const;
+type ExtraRangeKey = keyof typeof EXTRA_RANGES;
 
 function emptyProfile() {
   return {
@@ -31,6 +36,9 @@ function emptyProfile() {
     chestCm: null,
     waistCm: null,
     hipCm: null,
+    shoulderCm: null,
+    inseamCm: null,
+    sleeveCm: null,
     usualTopSize: '',
     usualBottomSize: '',
     fitPreference: 'regular',
@@ -53,7 +61,12 @@ function parseId(raw: unknown): number | null {
 fitRouter.get('/me/fit-profile', requireAuth, async (req: AuthRequest, res) => {
   try {
     const [row] = await db.select().from(fitProfiles).where(eq(fitProfiles.userId, req.dbUser!.id)).limit(1);
-    res.json({ profile: row ? publicProfile(row) : null, defaults: emptyProfile(), sizes: KNOWN_SIZES });
+    res.json({
+      profile: row ? publicProfile(row) : null,
+      warnings: row ? measurementWarnings(row as never) : [],
+      defaults: emptyProfile(),
+      sizes: KNOWN_SIZES,
+    });
   } catch (err) {
     console.error('Get fit profile error:', err);
     res.status(500).json({ error: 'Could not load your fit profile.' });
@@ -75,10 +88,24 @@ fitRouter.put('/me/fit-profile', requireAuth, async (req: AuthRequest, res) => {
         continue;
       }
       const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim()) : NaN;
-      const [min, max, label] = RANGES[key];
-      const unit = key === 'weightKg' ? 'kg' : 'cm';
-      if (!Number.isFinite(n) || n < min || n > max) {
-        res.status(400).json({ error: `${label} must be a number between ${min} and ${max} ${unit}.` });
+      const problem = rangeError(key, n);
+      if (problem) {
+        res.status(400).json({ error: problem, field: key });
+        return;
+      }
+      values[key] = Math.round(n);
+    }
+    for (const key of Object.keys(EXTRA_RANGES) as ExtraRangeKey[]) {
+      if (!(key in body)) continue;
+      const raw = body[key];
+      if (raw === undefined || raw === null || raw === '') {
+        values[key] = null;
+        continue;
+      }
+      const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.trim()) : NaN;
+      const problem = rangeError(key, n);
+      if (problem) {
+        res.status(400).json({ error: problem, field: key });
         return;
       }
       values[key] = Math.round(n);
@@ -101,13 +128,27 @@ fitRouter.put('/me/fit-profile', requireAuth, async (req: AuthRequest, res) => {
     }
     values.fitPreference = pref;
 
+    // Unusual combinations (e.g. a very small chest for the height and weight) would throw off every size
+    // recommendation, so the shopper confirms them first. Unchanged extra fields are checked as saved.
+    const [current] = await db.select().from(fitProfiles).where(eq(fitProfiles.userId, req.dbUser!.id)).limit(1);
+    const merged = { ...(current ?? {}), ...values } as Record<string, unknown>;
+    const warnings = measurementWarnings(merged as never);
+    if (warnings.length && body.confirmUnusual !== true) {
+      res.status(422).json({
+        error: 'Some measurements look unusual. Please check them, or save anyway if they are right.',
+        code: 'check_measurements',
+        warnings,
+      });
+      return;
+    }
+
     const set = { ...(values as Partial<typeof fitProfiles.$inferInsert>), updatedAt: new Date() };
     const [saved] = await db
       .insert(fitProfiles)
       .values({ userId: req.dbUser!.id, ...set })
       .onConflictDoUpdate({ target: fitProfiles.userId, set })
       .returning();
-    res.json({ profile: publicProfile(saved) });
+    res.json({ profile: publicProfile(saved), warnings: measurementWarnings(saved as never) });
   } catch (err) {
     console.error('Save fit profile error:', err);
     res.status(500).json({ error: 'Could not save your fit profile.' });
@@ -202,7 +243,9 @@ fitRouter.put('/products/:id/size-chart', requireAuth, async (req: AuthRequest, 
     if (!product) return;
     const chart = req.body?.chart;
     if (!chart || typeof chart !== 'object' || Array.isArray(chart)) {
-      res.status(400).json({ error: 'Send the size chart as { chart: { "<size>": { chest, waist, hip, length } } }.' });
+      res.status(400).json({
+        error: 'Send the size chart as { chart: { "<size>": { chest, waist, hip, shoulder, sleeve, inseam, length } } }.',
+      });
       return;
     }
     const sizes = Object.keys(chart);
@@ -224,12 +267,16 @@ fitRouter.put('/products/:id/size-chart', requireAuth, async (req: AuthRequest, 
       }
       const out: ChartRow = {};
       for (const [key, value] of Object.entries(row)) {
-        if (!['chest', 'waist', 'hip', 'length'].includes(key)) {
-          res.status(400).json({ error: `Unknown measurement "${key.slice(0, 20)}" for ${size}. Use chest, waist, hip or length.` });
+        if (!CHART_KEYS.includes(key)) {
+          res.status(400).json({
+            error: `Unknown measurement "${key.slice(0, 20)}" for ${size}. Use chest, waist, hip, shoulder, sleeve, inseam or length.`,
+          });
           return;
         }
-        if (typeof value !== 'number' || !Number.isFinite(value) || value < 30 || value > 200) {
-          res.status(400).json({ error: `${size} ${key} must be a number of cm between 30 and 200.` });
+        // Shoulder, sleeve and inseam can be short (e.g. a short sleeve), so they start lower.
+        const minCm = ['shoulder', 'sleeve', 'inseam'].includes(key) ? 10 : 30;
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < minCm || value > 200) {
+          res.status(400).json({ error: `${size} ${key} must be a number of cm between ${minCm} and 200.` });
           return;
         }
         out[key as keyof ChartRow] = Math.round(value * 10) / 10;

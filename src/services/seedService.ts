@@ -23,6 +23,7 @@ import {
   wardrobeItems,
 } from '../db/schema.ts';
 import { getOrCreateLedgerAccount, recordBalancedLedgerTransfer } from './ledgerService.ts';
+import { ensureDemoCatalog } from './demoCatalog.ts';
 
 let seededChecked = false;
 let seedingPromise: Promise<void> | null = null;
@@ -286,6 +287,7 @@ export async function ensureSeeded(): Promise<void> {
       const [{ value: planCount }] = await db.select({ value: count() }).from(subscriptionPlans);
       if (Number(planCount) > 0) {
         await ensureSocialGraphAndExtrasSeeded();
+        await ensureDemoCatalog();
         seededChecked = true;
         return;
       }
@@ -710,6 +712,7 @@ export async function ensureSeeded(): Promise<void> {
       });
 
       await ensureSocialGraphAndExtrasSeeded();
+      await ensureDemoCatalog();
       seededChecked = true;
     } catch (err) {
       console.error('Seed initialization failed:', err);

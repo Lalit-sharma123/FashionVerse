@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
+  ArrowRight,
   Camera,
   ExternalLink,
   Heart,
@@ -11,6 +12,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  WandSparkles,
   X,
 } from 'lucide-react';
 import { authFetch, optionalAuthFetch } from '../lib/auth.ts';
@@ -22,11 +24,14 @@ import type {
 } from '../types/fashionverse.ts';
 import { MediaImage } from './MediaImage.tsx';
 import { FitScoreCard } from './FitScore.tsx';
+import { FitIntelligencePanel } from './FitIntelligencePanel.tsx';
+import { openMerchantStore } from '../lib/fitTracking.ts';
 
 interface DiscoverViewProps {
   currentUser: UserProfile | null;
   onRequireSignIn: () => void;
   onSelectUsername: (username: string) => void;
+  onOpenAssistant?: () => void;
 }
 
 interface ProductReviewItem {
@@ -65,6 +70,7 @@ export function DiscoverView({
   currentUser,
   onRequireSignIn,
   onSelectUsername,
+  onOpenAssistant,
 }: DiscoverViewProps) {
   const [subTab, setSubTab] = useState<'products' | 'creators' | 'brands' | 'visual-search'>(
     'products',
@@ -212,9 +218,9 @@ export function DiscoverView({
       setReviewError('This brand has not added a store link yet.');
       return;
     }
-    // Open synchronously inside the click so pop-up blockers allow it; record the click in the background.
-    window.open(url, '_blank', 'noopener,noreferrer');
-    void fetch(`/api/v1/products/${product.id}/click`, { method: 'POST', keepalive: true }).catch(() => undefined);
+    // Open synchronously inside the click so pop-up blockers allow it; record the click (and, when
+    // signed in, the fv_ref purchase intent used for verified fit feedback) in the background.
+    openMerchantStore(product.id, url);
     setProducts((prev) =>
       prev.map((p) => (p.id === product.id ? { ...p, clicksCount: p.clicksCount + 1 } : p)),
     );
@@ -585,14 +591,30 @@ export function DiscoverView({
       {/* Products Grid */}
       {subTab === 'products' && (
         <div className="space-y-6">
+          {onOpenAssistant && (
+            <button
+              type="button"
+              onClick={onOpenAssistant}
+              className="w-full flex items-center gap-3 text-left rounded-2xl p-4 bg-gradient-to-r from-violet-600 via-fuchsia-600 to-amber-500 text-white hover:opacity-95"
+            >
+              <span className="shrink-0 w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
+                <WandSparkles className="w-5 h-5" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold">Not sure what to buy? Ask the Shopping Assistant</span>
+                <span className="block text-sm text-white/85">Describe what you need and it narrows the catalogue to the few pieces that fit.</span>
+              </span>
+              <ArrowRight className="w-5 h-5 shrink-0" />
+            </button>
+          )}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-2">
-              {['All', 'Coats', 'Bags', 'Ethnic Wear', 'Jackets'].map((cat) => (
+            <div className="flex gap-2 overflow-x-auto pb-1 min-w-0 [scrollbar-width:thin]">
+              {['All', 'Ethnic Wear', 'Sarees', 'Dresses', 'Tops', 'Shirts', 'Trousers', 'Jeans', 'Jackets', 'Coats', 'Footwear', 'Bags', 'Jewellery', 'Accessories'].map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setCategoryFilter(cat)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md border ${
+                  className={`shrink-0 px-3 py-1.5 text-xs font-medium rounded-md border ${
                     categoryFilter === cat
                       ? 'border-violet-700 bg-violet-700 text-white'
                       : 'border-[#E7E2DA] dark:border-zinc-800 text-[#57524C] dark:text-zinc-400'
@@ -1160,6 +1182,14 @@ export function DiscoverView({
                   currentUser={currentUser}
                   onRequireSignIn={onRequireSignIn}
                   refreshKey={fitRefreshKey}
+                  onProfileSaved={() => setFitRefreshKey((n) => n + 1)}
+                />
+                <FitIntelligencePanel
+                  productId={detailProduct.id}
+                  currentUser={currentUser}
+                  onRequireSignIn={onRequireSignIn}
+                  refreshKey={fitRefreshKey}
+                  onProfileSaved={() => setFitRefreshKey((n) => n + 1)}
                 />
                 {detailProduct.inStock === false && <p className="text-red-600 font-medium">Currently out of stock</p>}
                 <button

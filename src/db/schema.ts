@@ -4,6 +4,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  real,
   serial,
   text,
   timestamp,
@@ -1078,6 +1079,10 @@ export const fitProfiles = pgTable('fit_profiles', {
   hipCm: integer('hip_cm'),
   usualTopSize: text('usual_top_size').default('').notNull(),
   usualBottomSize: text('usual_bottom_size').default('').notNull(),
+  // Advanced Fit & Size Intelligence (optional extra measurements, cm)
+  shoulderCm: integer('shoulder_cm'),
+  inseamCm: integer('inseam_cm'),
+  sleeveCm: integer('sleeve_cm'),
   fitPreference: text('fit_preference').default('regular').notNull(), // slim | regular | relaxed
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -1089,7 +1094,9 @@ export const productSizeCharts = pgTable('product_size_charts', {
     .references(() => products.id, { onDelete: 'cascade' })
     .notNull()
     .unique(),
-  chart: jsonb('chart').$type<Record<string, { chest?: number; waist?: number; hip?: number; length?: number }>>().notNull(),
+  chart: jsonb('chart')
+    .$type<Record<string, { chest?: number; waist?: number; hip?: number; length?: number; shoulder?: number; sleeve?: number; inseam?: number }>>()
+    .notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -1213,4 +1220,148 @@ export const resaleRequests = pgTable(
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
   (table) => [index('resale_requests_listing_idx').on(table.listingId)],
+);
+
+// ==========================================
+// ADVANCED FIT & SIZE INTELLIGENCE
+// Written by the web app (Express); read by the Python fit-engine, which also writes
+// fit_predictions and fit_model_versions. Measurements are in cm.
+// ==========================================
+
+export type FitArea = 'chest' | 'waist' | 'hip' | 'shoulder' | 'sleeve' | 'inseam' | 'length';
+export type FitLabel = 'tight' | 'perfect' | 'loose';
+
+/** Garment properties a brand sets per product. Size values live in product_size_charts.chart. */
+export const productFitSpecs = pgTable('product_fit_specs', {
+  id: serial('id').primaryKey(),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  chartType: text('chart_type').default('body').notNull(), // body (fits these body measurements) | garment (flat garment measurements)
+  fabricStretch: text('fabric_stretch').default('low').notNull(), // none | low | medium | high
+  fitType: text('fit_type').default('regular').notNull(), // slim | regular | relaxed | oversized
+  fabric: text('fabric').default('').notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+/**
+ * A signed-in shopper's click-out to a brand store. The fv_ref code travels in the merchant URL;
+ * the brand reports back which refs became orders or returns, which makes fit feedback verified.
+ */
+export const fitPurchases = pgTable(
+  'fit_purchases',
+  {
+    id: serial('id').primaryKey(),
+    ref: text('ref').notNull().unique(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    productId: integer('product_id')
+      .references(() => products.id, { onDelete: 'cascade' })
+      .notNull(),
+    brandId: integer('brand_id')
+      .references(() => brands.id, { onDelete: 'cascade' })
+      .notNull(),
+    size: text('size').default('').notNull(),
+    status: text('status').default('clicked').notNull(), // clicked | purchased | returned | exchanged | cancelled
+    returnReason: text('return_reason').default('').notNull(), // '' | too_small | too_large | fit_issue | quality | not_as_described | changed_mind | other
+    bodySnapshot: jsonb('body_snapshot').$type<Record<string, unknown>>(), // fit profile at click time
+    confirmedAt: timestamp('confirmed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('fit_purchases_user_product_idx').on(table.userId, table.productId),
+    index('fit_purchases_brand_idx').on(table.brandId, table.status),
+  ],
+);
+
+/** How a garment actually fitted, overall and per body area. One per user, product and size. */
+export const fitFeedback = pgTable(
+  'fit_feedback',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    productId: integer('product_id')
+      .references(() => products.id, { onDelete: 'cascade' })
+      .notNull(),
+    purchaseId: integer('purchase_id').references(() => fitPurchases.id, { onDelete: 'set null' }),
+    sizeWorn: text('size_worn').notNull(),
+    overall: text('overall').notNull(), // tight | perfect | loose
+    areas: jsonb('areas').$type<Partial<Record<FitArea, FitLabel>>>().default({}).notNull(),
+    returned: boolean('returned').default(false).notNull(),
+    returnReason: text('return_reason').default('').notNull(),
+    comment: text('comment').default('').notNull(),
+    verified: boolean('verified').default(false).notNull(), // linked to a brand-confirmed purchase of this size
+    bodySnapshot: jsonb('body_snapshot').$type<Record<string, unknown>>().notNull(), // fit profile when submitted
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('fit_feedback_unique').on(table.userId, table.productId, table.sizeWorn),
+    index('fit_feedback_product_idx').on(table.productId),
+  ],
+);
+
+/** Every prediction served, for monitoring (confidence, engine mix, agreement with later feedback). */
+export const fitPredictions = pgTable(
+  'fit_predictions',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    productId: integer('product_id')
+      .references(() => products.id, { onDelete: 'cascade' })
+      .notNull(),
+    recommendedSize: text('recommended_size'),
+    confidence: real('confidence').default(0).notNull(),
+    engine: text('engine').notNull(), // rules | ml
+    modelVersion: text('model_version'),
+    sizes: jsonb('sizes').$type<Record<string, unknown>>().default({}).notNull(), // per-size probabilities
+    features: jsonb('features').$type<Record<string, unknown>>(), // body measurements used (for drift)
+    latencyMs: integer('latency_ms').default(0).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('fit_predictions_created_idx').on(table.createdAt), index('fit_predictions_user_product_idx').on(table.userId, table.productId)],
+);
+
+/** Trained model registry. Exactly zero or one row has status 'active'. */
+export const fitModelVersions = pgTable('fit_model_versions', {
+  id: serial('id').primaryKey(),
+  version: text('version').notNull().unique(),
+  algorithm: text('algorithm').notNull(), // lightgbm | xgboost
+  status: text('status').default('candidate').notNull(), // candidate | active | retired | rejected
+  dataSource: text('data_source').default('production').notNull(), // production | synthetic
+  trainSamples: integer('train_samples').default(0).notNull(),
+  testSamples: integer('test_samples').default(0).notNull(),
+  metrics: jsonb('metrics').$type<Record<string, unknown>>().default({}).notNull(),
+  featureSchema: jsonb('feature_schema').$type<Record<string, unknown>>().default({}).notNull(),
+  artifactPath: text('artifact_path').notNull(),
+  notes: text('notes').default('').notNull(),
+  trainedAt: timestamp('trained_at').defaultNow().notNull(),
+  activatedAt: timestamp('activated_at'),
+});
+
+/** One row per training job (queued by the API or the scheduler, run by a Celery worker). */
+export const fitTrainingRuns = pgTable(
+  'fit_training_runs',
+  {
+    id: serial('id').primaryKey(),
+    taskId: text('task_id'), // Celery task id
+    source: text('source').default('production').notNull(), // production | synthetic
+    trigger: text('trigger').default('manual').notNull(), // manual | scheduled | cli
+    status: text('status').default('queued').notNull(), // queued | running | succeeded | failed | skipped
+    requestedSamples: integer('requested_samples'),
+    version: text('version'), // model version produced, if any
+    message: text('message').default('').notNull(),
+    trainThreads: integer('train_threads'),
+    durationMs: integer('duration_ms'),
+    peakMemoryMb: integer('peak_memory_mb'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    startedAt: timestamp('started_at'),
+    finishedAt: timestamp('finished_at'),
+  },
+  (table) => [index('fit_training_runs_status_idx').on(table.status, table.createdAt)],
 );

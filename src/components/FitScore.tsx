@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Loader2, Pencil, Ruler, X } from 'lucide-react';
+import { MEASUREMENT_LIMITS, rangeError, type MeasurementKey } from '../lib/fitPlausibility.ts';
 import { authFetch, optionalAuthFetch } from '../lib/auth.ts';
 import type { UserProfile } from '../types/fashionverse.ts';
 
@@ -49,9 +50,11 @@ interface FitScoreCardProps {
   onRequireSignIn: () => void;
   /** Change this number to refetch (e.g. after a review with fit feedback is posted). */
   refreshKey?: number;
+  /** Called after the shopper saves their fit profile from this card. */
+  onProfileSaved?: () => void;
 }
 
-export function FitScoreCard({ productId, currentUser, onRequireSignIn, refreshKey = 0 }: FitScoreCardProps) {
+export function FitScoreCard({ productId, currentUser, onRequireSignIn, refreshKey = 0, onProfileSaved }: FitScoreCardProps) {
   const [fit, setFit] = useState<ProductFit | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -133,7 +136,10 @@ export function FitScoreCard({ productId, currentUser, onRequireSignIn, refreshK
     <FitProfileDialog
       open={dialogOpen}
       onClose={() => setDialogOpen(false)}
-      onSaved={() => setReloadTick((n) => n + 1)}
+      onSaved={() => {
+        setReloadTick((n) => n + 1);
+        onProfileSaved?.();
+      }}
     />
   );
 
@@ -221,6 +227,9 @@ interface FitProfileForm {
   chestCm: string;
   waistCm: string;
   hipCm: string;
+  shoulderCm: string;
+  inseamCm: string;
+  sleeveCm: string;
   usualTopSize: string;
   usualBottomSize: string;
   fitPreference: FitPreference;
@@ -232,18 +241,28 @@ const EMPTY_FORM: FitProfileForm = {
   chestCm: '',
   waistCm: '',
   hipCm: '',
+  shoulderCm: '',
+  inseamCm: '',
+  sleeveCm: '',
   usualTopSize: '',
   usualBottomSize: '',
   fitPreference: 'regular',
 };
 
 const NUMBER_FIELDS: { key: keyof FitProfileForm; label: string; unit: string; min: number; max: number; hint: string }[] = [
-  { key: 'heightCm', label: 'Height', unit: 'cm', min: 120, max: 220, hint: '' },
-  { key: 'weightKg', label: 'Weight', unit: 'kg', min: 30, max: 200, hint: '' },
-  { key: 'chestCm', label: 'Chest / bust', unit: 'cm', min: 50, max: 170, hint: 'Fullest part, tape level' },
-  { key: 'waistCm', label: 'Waist', unit: 'cm', min: 50, max: 170, hint: 'Where your trousers sit' },
-  { key: 'hipCm', label: 'Hips', unit: 'cm', min: 50, max: 170, hint: 'Widest part' },
+  { key: 'heightCm', label: 'Height', unit: 'cm', ...limits('heightCm'), hint: '' },
+  { key: 'weightKg', label: 'Weight', unit: 'kg', ...limits('weightKg'), hint: '' },
+  { key: 'chestCm', label: 'Chest / bust', unit: 'cm', ...limits('chestCm'), hint: 'Fullest part, tape level' },
+  { key: 'waistCm', label: 'Waist', unit: 'cm', ...limits('waistCm'), hint: 'Where your trousers sit' },
+  { key: 'hipCm', label: 'Hips', unit: 'cm', ...limits('hipCm'), hint: 'Widest part' },
+  { key: 'shoulderCm', label: 'Shoulders', unit: 'cm', ...limits('shoulderCm'), hint: 'Across the back, shoulder tip to tip' },
+  { key: 'inseamCm', label: 'Inseam', unit: 'cm', ...limits('inseamCm'), hint: 'Crotch to ankle, inside of the leg' },
+  { key: 'sleeveCm', label: 'Sleeve', unit: 'cm', ...limits('sleeveCm'), hint: 'Shoulder tip to wrist, arm relaxed' },
 ];
+
+function limits(key: MeasurementKey) {
+  return { min: MEASUREMENT_LIMITS[key].min, max: MEASUREMENT_LIMITS[key].max };
+}
 
 const PREFERENCES: { value: FitPreference; label: string }[] = [
   { value: 'slim', label: 'Slim' },
@@ -259,6 +278,8 @@ interface FitProfileDialogProps {
 
 export function FitProfileDialog({ open, onClose, onSaved }: FitProfileDialogProps) {
   const [form, setForm] = useState<FitProfileForm>(EMPTY_FORM);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [needsConfirm, setNeedsConfirm] = useState(false);
   const [mode, setMode] = useState<'measurements' | 'sizes'>('measurements');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -279,6 +300,8 @@ export function FitProfileDialog({ open, onClose, onSaved }: FitProfileDialogPro
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || 'Could not load your fit profile.');
         if (cancelled) return;
+        setWarnings(Array.isArray(data.warnings) ? data.warnings : []);
+        setNeedsConfirm(false);
         const p = data.profile;
         if (p) {
           const str = (v: unknown) => (typeof v === 'number' ? String(v) : '');
@@ -288,11 +311,14 @@ export function FitProfileDialog({ open, onClose, onSaved }: FitProfileDialogPro
             chestCm: str(p.chestCm),
             waistCm: str(p.waistCm),
             hipCm: str(p.hipCm),
+            shoulderCm: str(p.shoulderCm),
+            inseamCm: str(p.inseamCm),
+            sleeveCm: str(p.sleeveCm),
             usualTopSize: p.usualTopSize || '',
             usualBottomSize: p.usualBottomSize || '',
             fitPreference: (['slim', 'regular', 'relaxed'].includes(p.fitPreference) ? p.fitPreference : 'regular') as FitPreference,
           });
-          const hasMeasurements = Boolean(p.chestCm || p.waistCm || p.hipCm);
+          const hasMeasurements = Boolean(p.chestCm || p.waistCm || p.hipCm || p.shoulderCm || p.inseamCm || p.sleeveCm);
           setMode(!hasMeasurements && (p.usualTopSize || p.usualBottomSize) ? 'sizes' : 'measurements');
         } else {
           setForm(EMPTY_FORM);
@@ -328,23 +354,33 @@ export function FitProfileDialog({ open, onClose, onSaved }: FitProfileDialogPro
 
   if (!open) return null;
 
-  const set = <K extends keyof FitProfileForm>(key: K, value: FitProfileForm[K]) =>
+  const set = <K extends keyof FitProfileForm>(key: K, value: FitProfileForm[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
+    setNeedsConfirm(false); // "save anyway" only confirms the numbers that were checked
+  };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (e: React.FormEvent | null, confirmUnusual?: boolean) => {
+    e?.preventDefault();
     setError('');
+    if (!confirmUnusual) setNeedsConfirm(false);
     for (const field of NUMBER_FIELDS) {
       const raw = form[field.key].trim();
       if (!raw) continue;
-      const n = Number(raw);
-      if (!Number.isFinite(n) || n < field.min || n > field.max) {
-        setError(`${field.label} must be between ${field.min} and ${field.max} ${field.unit}.`);
+      const problem = rangeError(field.key as MeasurementKey, Number(raw));
+      if (problem) {
+        setError(problem);
         return;
       }
     }
     const hasAny =
-      form.chestCm.trim() || form.waistCm.trim() || form.hipCm.trim() || form.usualTopSize || form.usualBottomSize;
+      form.chestCm.trim() ||
+      form.waistCm.trim() ||
+      form.hipCm.trim() ||
+      form.shoulderCm.trim() ||
+      form.inseamCm.trim() ||
+      form.sleeveCm.trim() ||
+      form.usualTopSize ||
+      form.usualBottomSize;
     if (!hasAny) {
       setError(
         mode === 'sizes'
@@ -364,12 +400,21 @@ export function FitProfileDialog({ open, onClose, onSaved }: FitProfileDialogPro
           chestCm: num(form.chestCm),
           waistCm: num(form.waistCm),
           hipCm: num(form.hipCm),
+          shoulderCm: num(form.shoulderCm),
+          inseamCm: num(form.inseamCm),
+          sleeveCm: num(form.sleeveCm),
           usualTopSize: form.usualTopSize,
           usualBottomSize: form.usualBottomSize,
           fitPreference: form.fitPreference,
+          confirmUnusual: confirmUnusual === true,
         }),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 422 && data.code === 'check_measurements' && Array.isArray(data.warnings)) {
+        setWarnings(data.warnings);
+        setNeedsConfirm(true);
+        return;
+      }
       if (!res.ok) throw new Error(data.error || 'Could not save your fit profile.');
       onSaved?.();
       onClose();
@@ -456,7 +501,7 @@ export function FitProfileDialog({ open, onClose, onSaved }: FitProfileDialogPro
               <>
                 <div className="grid grid-cols-2 gap-3">
                   {NUMBER_FIELDS.map((field, i) => (
-                    <label key={field.key} className={`space-y-1 ${field.key === 'hipCm' ? 'col-span-2 sm:col-span-1' : ''}`}>
+                    <label key={field.key} className="space-y-1">
                       <span className="text-xs font-medium">{field.label}</span>
                       <span className="relative block">
                         <input
@@ -527,6 +572,28 @@ export function FitProfileDialog({ open, onClose, onSaved }: FitProfileDialogPro
                 ))}
               </div>
             </div>
+
+            {warnings.length > 0 && (
+              <div className="rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-2.5 text-xs text-amber-900 dark:text-amber-200" role="alert">
+                <p className="font-semibold mb-1">Please check your measurements</p>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {warnings.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+                <p className="mt-1">Measure in centimetres around the fullest part. Wrong numbers make every size suggestion wrong.</p>
+                {needsConfirm && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSubmit(null, true)}
+                    className="mt-2 px-3 py-1 rounded-md border border-amber-400 dark:border-amber-700 font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50 disabled:opacity-50"
+                  >
+                    They're correct, save anyway
+                  </button>
+                )}
+              </div>
+            )}
 
             {error && <p className="text-xs text-red-600" role="alert">{error}</p>}
 

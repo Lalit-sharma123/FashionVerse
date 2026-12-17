@@ -15,9 +15,11 @@ import { mediaRouter } from './src/routes/mediaRoutes.ts';
 import { sessionRouter } from './src/routes/sessionRoutes.ts';
 import { shopLookRouter } from './src/routes/shopLookRoutes.ts';
 import { fitRouter } from './src/routes/fitRoutes.ts';
+import { fitIntelRouter } from './src/routes/fitIntelRoutes.ts';
 import { occasionRouter } from './src/routes/occasionRoutes.ts';
 import { pollRouter } from './src/routes/pollRoutes.ts';
 import { resaleRouter } from './src/routes/resaleRoutes.ts';
+import { assistantRouter } from './src/routes/assistantRoutes.ts';
 import { UPLOAD_DIR } from './src/services/uploadService.ts';
 import { aiRateLimiter, writeRateLimiter } from './src/middleware/rateLimit.ts';
 import { fashionVerseOpenApiSpec } from './src/lib/openapi.ts';
@@ -72,9 +74,11 @@ async function startServer() {
   app.use('/api/v1', mediaRouter);
   app.use('/api/v1', shopLookRouter);
   app.use('/api/v1', fitRouter);
+  app.use('/api/v1', fitIntelRouter);
   app.use('/api/v1', occasionRouter);
   app.use('/api/v1', pollRouter);
   app.use('/api/v1', resaleRouter);
+  app.use('/api/v1', assistantRouter);
   app.use('/api/v1/ai', aiRateLimiter, aiRouter);
   app.use('/api/v1/admin', adminRouter);
 

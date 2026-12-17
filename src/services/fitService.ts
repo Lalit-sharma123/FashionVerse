@@ -16,7 +16,15 @@ export type FitPreference = 'slim' | 'regular' | 'relaxed';
 export type FitFeedback = 'runs_small' | 'true_to_size' | 'runs_large';
 export type Measure = 'chest' | 'waist' | 'hip';
 export type GarmentType = 'top' | 'dress' | 'bottom' | 'none';
-export type ChartRow = { chest?: number; waist?: number; hip?: number; length?: number };
+export type ChartRow = {
+  chest?: number;
+  waist?: number;
+  hip?: number;
+  length?: number;
+  shoulder?: number;
+  sleeve?: number;
+  inseam?: number;
+};
 export type SizeChart = Record<string, ChartRow>;
 export type FitProfile = typeof fitProfiles.$inferSelect;
 
@@ -31,6 +39,8 @@ export const KNOWN_SIZES = [...LETTER_SIZES, ...NUMERIC_SIZES];
 export const EASE_CM: Record<FitPreference, number> = { slim: 0, regular: 2, relaxed: 6 };
 /** How much a body may exceed the chart value and still be cut for that size. */
 export const TOLERANCE_CM = 2;
+/** Room beyond tolerance at which even the smallest size counts as too big for the shopper. */
+export const LOOSE_MARGIN_CM = 8;
 
 /**
  * Standard body-measurement chart used when a brand has not uploaded one.
@@ -68,7 +78,7 @@ export const STANDARD_CHART: SizeChart = {
 const TOP_WORDS = ['top', 'shirt', 'tee', 't-shirt', 'jacket', 'coat', 'blazer', 'kurta', 'kurti', 'sweater', 'hoodie', 'cardigan', 'blouse', 'sherwani', 'ethnic', 'sportswear', 'knit', 'vest', 'outerwear', 'trench'];
 const DRESS_WORDS = ['dress', 'gown', 'jumpsuit', 'anarkali', 'lehenga', 'saree', 'romper'];
 const BOTTOM_WORDS = ['trouser', 'jean', 'skirt', 'short', 'pant', 'chino', 'legging', 'jogger', 'palazzo', 'denim'];
-const NO_SIZE_WORDS = ['bag', 'shoe', 'sneaker', 'boot', 'accessor', 'watch', 'jewel', 'belt', 'scarf', 'sunglass', 'hat', 'cap'];
+const NO_SIZE_WORDS = ['bag', 'shoe', 'sneaker', 'boot', 'accessor', 'watch', 'jewel', 'belt', 'scarf', 'sunglass', 'hat', 'cap', 'footwear', 'sandal', 'heel', 'flats', 'kolhapuri', 'jutti', 'mojari', 'loafer', 'slipper', 'earring', 'jhumka', 'potli', 'clutch', 'tote'];
 
 function hasWord(text: string, words: string[]): boolean {
   return words.some((w) => text.includes(w));
@@ -288,19 +298,21 @@ export function computeFit(input: FitInput): FitResult {
 
   let idx = candidates.findIndex((s) => slackOf(s)! >= 0);
   const tooSmallEverywhere = idx === -1;
+  // Smaller than the smallest size: even that one has far more room than the shopper's fit preference wants.
+  const belowSmallest = idx === 0 && slackOf(candidates[0])! > TOLERANCE_CM + LOOSE_MARGIN_CM;
   if (tooSmallEverywhere) idx = candidates.length - 1;
   const fitSize = candidates[idx];
   const slack = slackOf(fitSize)!;
   // Between sizes: just squeezes into this size, or the size below only just misses.
   const prevSlack = idx > 0 ? slackOf(candidates[idx - 1])! : null;
-  const betweenSizes = !tooSmallEverywhere && (slack < 1 || (prevSlack !== null && prevSlack >= -1));
+  const betweenSizes = !tooSmallEverywhere && !belowSmallest && (slack < 1 || (prevSlack !== null && prevSlack >= -1));
 
   let finalIdx = idx;
   let shifted: 'up' | 'down' | null = null;
   if (strong && reviewSummary.verdict === 'runs_small' && idx < candidates.length - 1) {
     finalIdx = idx + 1;
     shifted = 'up';
-  } else if (strong && reviewSummary.verdict === 'runs_large' && idx > 0 && !tooSmallEverywhere) {
+  } else if (strong && reviewSummary.verdict === 'runs_large' && idx > 0 && !tooSmallEverywhere && !belowSmallest) {
     finalIdx = idx - 1;
     shifted = 'down';
   }
@@ -315,11 +327,24 @@ export function computeFit(input: FitInput): FitResult {
   else if (reviewSummary.total > 0) confidence += 3;
   if (betweenSizes) confidence -= 10;
   if (tooSmallEverywhere) confidence -= 30;
+  if (belowSmallest) confidence -= 40;
   confidence = Math.max(5, Math.min(basis === 'measurements' ? 95 : 75, confidence));
 
   let advice: string;
   if (tooSmallEverywhere) {
     advice = `Even ${recommendedSize}, the largest size, may feel snug; check the brand chart.`;
+  } else if (belowSmallest) {
+    // Name the measurement with the most extra room.
+    const row = chartFor(recommendedSize)!;
+    let m: Measure | null = null;
+    for (const key of Object.keys(body) as Measure[]) {
+      if (typeof row[key] !== 'number') continue;
+      if (m === null || row[key]! - body[key]! > row[m]! - body[m]!) m = key;
+    }
+    advice = m
+      ? `Your ${m} (${body[m]} cm) is smaller than the smallest size here: ${recommendedSize} is made for about ` +
+        `${row[m]} cm, so it will be loose. Check your measurements are in centimetres.`
+      : `${recommendedSize} is the smallest size and will be loose on you. Check your measurements are in centimetres.`;
   } else if (shifted === 'up') {
     advice = `Sized up to ${recommendedSize} because most reviewers say it runs small.`;
   } else if (shifted === 'down') {

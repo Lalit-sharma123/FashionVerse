@@ -128,6 +128,8 @@ services:
       NODE_ENV: production
       PORT: "3000"
       DATABASE_URL: postgres://fashionverse:${POSTGRES_PASSWORD:-fashionverse}@postgres:5432/fashionverse_web
+      FIT_ENGINE_URL: http://fit-engine:8200
+      FIT_ENGINE_TOKEN: ${FIT_ENGINE_TOKEN:-}
     extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["${WEB_PORT:-3000}:3000"]
     volumes:
@@ -135,6 +137,69 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       web-db-push: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- Fit engine (fit_engine/: size prediction + fit models)
+  # CPU only, no GPU needed. fit-engine serves predictions; fit-worker trains models as Celery jobs (Redis queue),
+  # so training never slows the API; fit-beat schedules periodic retraining.
+  fit-engine:
+    build: ./fit_engine
+    image: fashionverse-fit-engine
+    # Internal only: the web app calls it at FIT_ENGINE_URL with the shared FIT_ENGINE_TOKEN.
+    environment: &fit-env
+      DATABASE_URL: postgres://fashionverse:${POSTGRES_PASSWORD:-fashionverse}@postgres:5432/fashionverse_web
+      FIT_ENGINE_TOKEN: ${FIT_ENGINE_TOKEN:-}
+      FIT_MODEL_DIR: /models
+      FIT_TASK_BACKEND: celery
+      FIT_CELERY_BROKER_URL: redis://redis:6379/5
+      FIT_ALGORITHM: ${FIT_ALGORITHM:-lightgbm}
+      FIT_TRAIN_THREADS: ${FIT_TRAIN_THREADS:-4}         # 4-8 recommended; capped at the CPUs available
+      FIT_PREDICT_THREADS: ${FIT_PREDICT_THREADS:-1}
+      FIT_MAX_TRAIN_ROWS: ${FIT_MAX_TRAIN_ROWS:-200000}
+      FIT_TRAIN_TIME_LIMIT: ${FIT_TRAIN_TIME_LIMIT:-3600}
+      FIT_MIN_TRAIN_SAMPLES: ${FIT_MIN_TRAIN_SAMPLES:-300}
+      FIT_MIN_F1: ${FIT_MIN_F1:-0.6}
+      FIT_TRAIN_INCLUDE_UNVERIFIED: ${FIT_TRAIN_INCLUDE_UNVERIFIED:-false}
+      FIT_ALLOW_SYNTHETIC_ACTIVATION: ${FIT_ALLOW_SYNTHETIC_ACTIVATION:-false}
+      FIT_RETRAIN_ENABLED: ${FIT_RETRAIN_ENABLED:-true}
+      FIT_RETRAIN_INTERVAL_HOURS: ${FIT_RETRAIN_INTERVAL_HOURS:-24}
+      FIT_RETRAIN_MIN_NEW: ${FIT_RETRAIN_MIN_NEW:-50}
+      OMP_NUM_THREADS: ${FIT_PREDICT_THREADS:-1}
+    volumes:
+      - fit_models:/models   # trained model artifacts (read by the API, written by the worker)
+    expose: ["8200"]
+    mem_limit: ${FIT_ENGINE_MEMORY:-1g}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      web-db-push: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  fit-worker:
+    image: fashionverse-fit-engine
+    command: ["celery", "-A", "app.celery_app", "worker", "-Q", "fit_training", "--concurrency", "1", "--loglevel", "INFO"]
+    environment:
+      <<: *fit-env
+      OMP_NUM_THREADS: ${FIT_TRAIN_THREADS:-4}
+    volumes:
+      - fit_models:/models
+    cpus: ${FIT_WORKER_CPUS:-4}
+    mem_limit: ${FIT_WORKER_MEMORY:-2g}
+    healthcheck: { disable: true }
+    depends_on:
+      fit-engine: { condition: service_started }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  fit-beat:
+    image: fashionverse-fit-engine
+    command: ["celery", "-A", "app.celery_app", "beat", "--loglevel", "INFO", "--schedule", "/tmp/fit-celerybeat-schedule"]
+    environment: *fit-env
+    mem_limit: 256m
+    healthcheck: { disable: true }
+    depends_on:
+      fit-engine: { condition: service_started }
+      redis: { condition: service_healthy }
     restart: unless-stopped
 
   # ---------------------------------------------------------------- Optional AI stack
@@ -168,3 +233,4 @@ volumes:
   media:
   media_private:
   web_uploads:
+  fit_models:

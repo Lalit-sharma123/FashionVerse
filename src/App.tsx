@@ -15,6 +15,7 @@ import {
   Sparkles,
   Sun,
   User,
+  WandSparkles,
 } from 'lucide-react';
 import { authFetch, getToken, logOut, onSessionChange } from './lib/auth.ts';
 import type { UserProfile } from './types/fashionverse.ts';
@@ -31,8 +32,9 @@ import { MessagesView } from './components/MessagesView.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { ResaleView } from './components/ResaleView.tsx';
 import { OccasionPlannerView } from './components/OccasionPlannerView.tsx';
+import { ShoppingAssistantView } from './components/ShoppingAssistantView.tsx';
 
-type SectionId = 'feed' | 'discover' | 'wardrobe' | 'ai-stylist' | 'marketplace' | 'messages' | 'profile' | 'resale' | 'occasions';
+type SectionId = 'feed' | 'discover' | 'wardrobe' | 'ai-stylist' | 'marketplace' | 'messages' | 'profile' | 'resale' | 'occasions' | 'assistant';
 type Portal = 'creator' | 'brand' | 'stylists' | 'community' | 'messages' | 'admin';
 
 interface NavEntry {
@@ -162,6 +164,7 @@ export default function App() {
   const primaryNav: NavEntry[] = [
     { key: 'home', label: 'Home', icon: Home, active: section === 'feed', onClick: () => go('feed') },
     { key: 'explore', label: 'Explore', icon: Compass, active: section === 'discover', onClick: () => go('discover') },
+    { key: 'assistant', label: 'Shop Assistant', icon: WandSparkles, active: section === 'assistant', onClick: () => go('assistant') },
     { key: 'stylist', label: 'AI Stylist', icon: Sparkles, active: section === 'ai-stylist', onClick: () => go('ai-stylist') },
     { key: 'messages', label: 'Messages', icon: MessageCircle, active: onMessages, onClick: () => go('messages') },
     { key: 'wardrobe', label: 'Wardrobe', icon: Shirt, active: section === 'wardrobe', onClick: () => go('wardrobe') },
@@ -379,7 +382,12 @@ export default function App() {
           {section !== 'feed' && section !== 'messages' && (
             <div className="px-4 sm:px-0">
               {section === 'discover' && (
-                <DiscoverView currentUser={currentUser} onRequireSignIn={handleSignIn} onSelectUsername={openUserProfile} />
+                <DiscoverView
+                  currentUser={currentUser}
+                  onRequireSignIn={handleSignIn}
+                  onSelectUsername={openUserProfile}
+                  onOpenAssistant={() => go('assistant')}
+                />
               )}
 
               {section === 'wardrobe' && <WardrobeView currentUser={currentUser} onRequireSignIn={handleSignIn} />}
@@ -396,6 +404,8 @@ export default function App() {
                   onOpenMessages={handleMessageUser}
                 />
               )}
+
+              {section === 'assistant' && <ShoppingAssistantView currentUser={currentUser} onRequireSignIn={handleSignIn} />}
 
               {section === 'ai-stylist' && <AiStylistView currentUser={currentUser} onRequireSignIn={handleSignIn} />}
 

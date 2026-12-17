@@ -28,6 +28,8 @@ import type {
   UserProfile,
 } from '../types/fashionverse.ts';
 import { CommunityBattlesView } from './CommunityBattlesView.tsx';
+import { BrandFitDashboard } from './BrandFitDashboard.tsx';
+import { AdminFitModels } from './AdminFitModels.tsx';
 
 interface MarketplacePortalsViewProps {
   currentUser: UserProfile | null;
@@ -2073,6 +2075,17 @@ export function MarketplacePortalsView({
               </div>
             )}
           </div>
+
+          {/* Fit & sizing: only for brands this user owns (or every brand for admins) */}
+          {(() => {
+            const fitBrands = brandsList.filter((b) => b.ownerUserId === currentUser?.id || currentUser?.role === 'admin');
+            if (!currentUser || fitBrands.length === 0) return null;
+            return (
+              <div className="lg:col-span-12">
+                <BrandFitDashboard brands={fitBrands} products={catalogProducts} />
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -3007,6 +3020,8 @@ export function MarketplacePortalsView({
               </table>
             </div>
           )}
+
+          {currentUser?.role === 'admin' && <AdminFitModels />}
         </div>
       )}
     </div>
