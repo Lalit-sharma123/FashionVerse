@@ -11,6 +11,7 @@ import {
   Plus,
   Share2,
   Sparkles,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import type {
   WardrobeItem,
 } from '../types/fashionverse.ts';
 import { MediaImage } from './MediaImage.tsx';
+import { ListForResaleDialog } from './ListForResaleDialog.tsx';
 
 interface WardrobeViewProps {
   currentUser: UserProfile | null;
@@ -71,6 +73,7 @@ export function WardrobeView({ currentUser, onRequireSignIn }: WardrobeViewProps
 
   // Edit wardrobe item modal
   const [editingItem, setEditingItem] = useState<WardrobeItem | null>(null);
+  const [resaleItem, setResaleItem] = useState<WardrobeItem | null>(null);
   const [editItemName, setEditItemName] = useState('');
   const [editItemCategory, setEditItemCategory] = useState('Jackets');
   const [editItemColor, setEditItemColor] = useState('');
@@ -723,6 +726,14 @@ export function WardrobeView({ currentUser, onRequireSignIn }: WardrobeViewProps
                         <div className="flex items-center gap-3">
                           <button
                             type="button"
+                            onClick={() => setResaleItem(item)}
+                            className="text-xs text-[#6E6963] hover:text-violet-700 dark:hover:text-violet-400 inline-flex items-center gap-1"
+                          >
+                            <Tag className="w-3.5 h-3.5" />
+                            Sell or rent
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openEditItem(item)}
                             className="text-xs text-[#6E6963] hover:text-violet-700 dark:hover:text-violet-400 inline-flex items-center gap-1"
                           >
@@ -1256,6 +1267,7 @@ export function WardrobeView({ currentUser, onRequireSignIn }: WardrobeViewProps
           </div>
         </div>
       )}
+      <ListForResaleDialog open={resaleItem !== null} onClose={() => setResaleItem(null)} wardrobeItem={resaleItem ?? undefined} />
     </div>
   );
 }

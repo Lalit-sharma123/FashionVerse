@@ -22,7 +22,9 @@ import {
 import { authFetch, optionalAuthFetch } from '../lib/auth.ts';
 import type { FeedPost, Product, UserProfile } from '../types/fashionverse.ts';
 import { MediaImage } from './MediaImage.tsx';
+import { ShopTheLook } from './ShopTheLook.tsx';
 import { StoriesBar } from './Stories.tsx';
+import { StylePollsStrip } from './StylePolls.tsx';
 
 interface FeedViewProps {
   currentUser: UserProfile | null;
@@ -124,6 +126,7 @@ export function FeedView({
   const [notice, setNotice] = useState('');
   const [announcement, setAnnouncement] = useState('');
   const [carouselIdx, setCarouselIdx] = useState<Record<number, number>>({});
+  const [shopLookPost, setShopLookPost] = useState<FeedPost | null>(null);
 
   // Composer modal
   const [composerOpen, setComposerOpen] = useState(false);
@@ -578,6 +581,7 @@ export function FeedView({
       {/* Main column */}
       <div className="w-full max-w-[630px] min-w-0">
         <StoriesBar currentUser={currentUser} onRequireSignIn={onRequireSignIn} onSelectUsername={onSelectUsername} />
+        <StylePollsStrip currentUser={currentUser} onRequireSignIn={onRequireSignIn} onSelectUsername={onSelectUsername} />
 
         {/* Feed tabs + filters */}
         <div className="px-4 sm:px-0 mb-4 space-y-3">
@@ -904,11 +908,16 @@ export function FeedView({
                         )}
                       </>
                     )}
-                    {post.taggedProducts && post.taggedProducts.length > 0 && (
-                      <span className="absolute bottom-3 left-3 w-7 h-7 rounded-full bg-black/70 text-white flex items-center justify-center">
-                        <ShoppingBag className="w-3.5 h-3.5" />
-                      </span>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShopLookPost(post)}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      className={`absolute ${post.videoUrl ? 'bottom-14' : 'bottom-3'} left-3 inline-flex items-center gap-1.5 pl-2 pr-2.5 py-1 rounded-full bg-black/70 hover:bg-black/80 text-white text-xs font-semibold backdrop-blur-sm`}
+                      aria-label={`Shop the look: ${post.title}`}
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5" />
+                      Shop the look
+                    </button>
                   </div>
 
                   {/* Actions */}
@@ -1770,6 +1779,14 @@ export function FeedView({
             </form>
           </div>
         </div>
+      )}
+
+      {shopLookPost && (
+        <ShopTheLook
+          post={shopLookPost}
+          currentUser={currentUser}
+          onClose={() => setShopLookPost(null)}
+        />
       )}
     </div>
   );

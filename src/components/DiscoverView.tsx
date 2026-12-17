@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Camera,
@@ -21,6 +21,7 @@ import type {
   UserProfile,
 } from '../types/fashionverse.ts';
 import { MediaImage } from './MediaImage.tsx';
+import { FitScoreCard } from './FitScore.tsx';
 
 interface DiscoverViewProps {
   currentUser: UserProfile | null;
@@ -30,11 +31,34 @@ interface DiscoverViewProps {
 
 interface ProductReviewItem {
   id: number;
+  userId?: number;
   rating: number;
   comment: string;
+  fitFeedback?: '' | ReviewFitFeedback;
+  sizePurchased?: string;
   authorName: string;
   authorUsername: string;
+  authorAvatarUrl?: string;
   createdAt: string;
+}
+
+type ReviewFitFeedback = 'runs_small' | 'true_to_size' | 'runs_large';
+
+const FIT_FEEDBACK_OPTIONS: { value: ReviewFitFeedback; label: string }[] = [
+  { value: 'runs_small', label: 'Runs small' },
+  { value: 'true_to_size', label: 'True to size' },
+  { value: 'runs_large', label: 'Runs large' },
+];
+
+/** Only open real web links from catalog data (never javascript: or other schemes). */
+function safeMerchantUrl(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
+  } catch {
+    return null;
+  }
 }
 
 export function DiscoverView({
@@ -79,6 +103,13 @@ export function DiscoverView({
   const [detailReviews, setDetailReviews] = useState<ProductReviewItem[]>([]);
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+  const [reviewNotice, setReviewNotice] = useState('');
+  const [reviewFit, setReviewFit] = useState<'' | ReviewFitFeedback>('');
+  const [reviewSize, setReviewSize] = useState('');
+  const [fitRefreshKey, setFitRefreshKey] = useState(0);
+  const detailScrollRef = useRef<HTMLDivElement>(null);
 
   // Visual Search state
   const [visualPrompt, setVisualPrompt] = useState('');
@@ -175,8 +206,15 @@ export function DiscoverView({
     }
   };
 
-  const handleMerchantClick = async (product: Product) => {
-    await fetch(`/api/v1/products/${product.id}/click`, { method: 'POST' });
+  const handleMerchantClick = (product: Product) => {
+    const url = safeMerchantUrl(product.merchantUrl);
+    if (!url) {
+      setReviewError('This brand has not added a store link yet.');
+      return;
+    }
+    // Open synchronously inside the click so pop-up blockers allow it; record the click in the background.
+    window.open(url, '_blank', 'noopener,noreferrer');
+    void fetch(`/api/v1/products/${product.id}/click`, { method: 'POST', keepalive: true }).catch(() => undefined);
     setProducts((prev) =>
       prev.map((p) => (p.id === product.id ? { ...p, clicksCount: p.clicksCount + 1 } : p)),
     );
@@ -184,12 +222,35 @@ export function DiscoverView({
 
   const openProductDetail = async (product: Product) => {
     setDetailProduct(product);
+    setDetailReviews([]);
+    setReviewComment('');
+    setReviewRating(5);
+    setReviewFit('');
+    setReviewSize('');
+    setReviewError('');
+    setReviewNotice('');
+    detailScrollRef.current?.scrollTo({ top: 0 });
     const res = await optionalAuthFetch(`/api/v1/products/${product.id}`);
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
       if (data.product) setDetailProduct({ ...product, ...data.product });
-      setDetailReviews(data.reviews || []);
+      const reviews: ProductReviewItem[] = data.reviews || [];
+      setDetailReviews(reviews);
+      // Prefill the form with your earlier review so posting again edits it.
+      const mine = currentUser ? reviews.find((r) => r.userId === currentUser.id) : undefined;
+      if (mine) {
+        setReviewRating(mine.rating);
+        setReviewComment(mine.comment);
+        setReviewFit(mine.fitFeedback || '');
+        setReviewSize(mine.sizePurchased || '');
+      }
     }
+  };
+
+  const closeProductDetail = () => {
+    setDetailProduct(null);
+    setReviewError('');
+    setReviewNotice('');
   };
 
   const handleSubmitReview = async (e: React.FormEvent) => {
@@ -198,17 +259,59 @@ export function DiscoverView({
       onRequireSignIn();
       return;
     }
-    if (!detailProduct || !reviewComment.trim()) return;
-    const res = await authFetch(`/api/v1/products/${detailProduct.id}/reviews`, {
-      method: 'POST',
-      body: JSON.stringify({ rating: reviewRating, comment: reviewComment }),
-    });
-    const data = await res.json();
-    if (res.ok && data.review) {
-      setDetailReviews((prev) => [data.review, ...prev]);
-      setReviewComment('');
+    if (!detailProduct) return;
+    setReviewError('');
+    setReviewNotice('');
+    if (reviewComment.trim().length < 3) {
+      setReviewError('Write a few words about the fit or quality.');
+      return;
+    }
+    setReviewBusy(true);
+    try {
+      const res = await authFetch(`/api/v1/products/${detailProduct.id}/reviews`, {
+        method: 'POST',
+        body: JSON.stringify({
+          rating: reviewRating,
+          comment: reviewComment,
+          fitFeedback: reviewFit,
+          sizePurchased: reviewSize,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.review) throw new Error(data.error || 'Could not post your review.');
+      const review: ProductReviewItem = { ...data.review, authorAvatarUrl: currentUser.avatarUrl };
+      setDetailReviews((prev) => [review, ...prev.filter((r) => r.userId !== currentUser.id)]);
+      setReviewNotice(data.updated ? 'Your review was updated.' : 'Thanks! Your review is posted.');
+      setFitRefreshKey((k) => k + 1);
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Could not post your review.');
+    } finally {
+      setReviewBusy(false);
     }
   };
+
+  const handleDeleteReview = async () => {
+    if (!detailProduct || !currentUser || !window.confirm('Delete your review?')) return;
+    const res = await authFetch(`/api/v1/products/${detailProduct.id}/reviews/mine`, { method: 'DELETE' });
+    if (res.ok) {
+      setDetailReviews((prev) => prev.filter((r) => r.userId !== currentUser.id));
+      setReviewComment('');
+      setReviewRating(5);
+      setReviewFit('');
+      setReviewSize('');
+      setReviewNotice('Your review was deleted.');
+      setFitRefreshKey((k) => k + 1);
+    }
+  };
+
+  useEffect(() => {
+    if (!detailProduct) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeProductDetail();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detailProduct]);
 
   const handleToggleFollowCreator = async (creatorUserId: number) => {
     if (!currentUser) {
@@ -972,20 +1075,50 @@ export function DiscoverView({
       )}
 
       {/* Product Detail & Verified Reviews Modal */}
-      {detailProduct && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+      {detailProduct && (() => {
+        const avg = detailReviews.length
+          ? detailReviews.reduce((sum, r) => sum + r.rating, 0) / detailReviews.length
+          : 0;
+        const myReview = currentUser ? detailReviews.find((r) => r.userId === currentUser.id) : undefined;
+        const merchantUrl = safeMerchantUrl(detailProduct.merchantUrl);
+        const discounted =
+          detailProduct.discountPct > 0
+            ? Math.round(detailProduct.priceInr * (1 - detailProduct.discountPct / 100))
+            : null;
+        return (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={closeProductDetail}
+          role="dialog"
+          aria-modal="true"
+          aria-label={detailProduct.name}
+        >
+          <div
+            ref={detailScrollRef}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-6 space-y-5 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs text-[#6E6963] dark:text-zinc-400">
                   {detailProduct.brandName} · {detailProduct.category}
                 </p>
                 <h3 className="font-editorial text-2xl font-semibold">{detailProduct.name}</h3>
+                {detailReviews.length > 0 && (
+                  <p className="mt-1 flex items-center gap-1 text-xs text-[#6E6963] dark:text-zinc-400">
+                    <Star className="w-3.5 h-3.5 text-amber-500 fill-current" />
+                    <span className="font-semibold text-[#141312] dark:text-white">{avg.toFixed(1)}</span>
+                    <span>
+                      ({detailReviews.length} review{detailReviews.length === 1 ? '' : 's'})
+                    </span>
+                  </p>
+                )}
               </div>
               <button
                 type="button"
-                onClick={() => setDetailProduct(null)}
+                onClick={closeProductDetail}
                 className="p-1.5 rounded-md hover:bg-[#EFEAE2] dark:hover:bg-zinc-800"
+                aria-label="Close"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1001,8 +1134,16 @@ export function DiscoverView({
               </div>
               <div className="space-y-3 text-xs">
                 <p className="text-sm text-[#57524C] dark:text-zinc-300">{detailProduct.description}</p>
-                <p className="font-mono text-lg font-semibold tabular-nums">
-                  ₹{detailProduct.priceInr.toLocaleString('en-IN')}
+                <p className="font-mono text-lg font-semibold tabular-nums flex items-baseline gap-2">
+                  ₹{(discounted ?? detailProduct.priceInr).toLocaleString('en-IN')}
+                  {discounted !== null && (
+                    <>
+                      <span className="text-xs text-[#6E6963] line-through">
+                        ₹{detailProduct.priceInr.toLocaleString('en-IN')}
+                      </span>
+                      <span className="text-xs text-emerald-600">{detailProduct.discountPct}% off</span>
+                    </>
+                  )}
                 </p>
                 {detailProduct.colors && detailProduct.colors.length > 0 && (
                   <p className="text-[#6E6963] dark:text-zinc-400">
@@ -1014,81 +1155,173 @@ export function DiscoverView({
                     Sizes: {detailProduct.sizes.join(', ')}
                   </p>
                 )}
+                <FitScoreCard
+                  productId={detailProduct.id}
+                  currentUser={currentUser}
+                  onRequireSignIn={onRequireSignIn}
+                  refreshKey={fitRefreshKey}
+                />
+                {detailProduct.inStock === false && <p className="text-red-600 font-medium">Currently out of stock</p>}
                 <button
                   type="button"
                   onClick={() => handleMerchantClick(detailProduct)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium bg-violet-700 text-white rounded-md"
+                  disabled={!merchantUrl}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium bg-violet-700 hover:bg-violet-800 disabled:opacity-50 text-white rounded-md"
                 >
                   Shop at Merchant
                   <ExternalLink className="w-3.5 h-3.5" />
                 </button>
+                {merchantUrl && (
+                  <p className="text-[11px] text-[#6E6963] dark:text-zinc-500 truncate">
+                    Opens {new URL(merchantUrl).hostname} in a new tab
+                  </p>
+                )}
               </div>
             </div>
 
-            {/* Verified Reviews */}
+            {/* Reviews */}
             <div className="pt-4 border-t border-[#E7E2DA] dark:border-zinc-800 space-y-4">
               <h4 className="font-editorial text-xl font-semibold">
                 Customer Fit &amp; Quality Reviews ({detailReviews.length})
               </h4>
 
-              <form onSubmit={handleSubmitReview} className="space-y-2.5">
-                <div className="flex items-center gap-2 text-xs">
-                  <span>Rating:</span>
-                  {[1, 2, 3, 4, 5].map((star) => (
+              {currentUser ? (
+                <form onSubmit={handleSubmitReview} className="space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span>{myReview ? 'Your rating:' : 'Rating:'}</span>
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setReviewRating(star)}
+                        className={star <= reviewRating ? 'text-amber-500' : 'text-zinc-400'}
+                        aria-label={`${star} star${star === 1 ? '' : 's'}`}
+                        aria-pressed={star <= reviewRating}
+                      >
+                        <Star className={`w-5 h-5 ${star <= reviewRating ? 'fill-current' : ''}`} />
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={reviewComment}
+                      onChange={(e) => setReviewComment(e.target.value)}
+                      maxLength={600}
+                      placeholder="Share sizing, fabric drape, and stitching notes..."
+                      className="flex-1 px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                    />
                     <button
-                      key={star}
-                      type="button"
-                      onClick={() => setReviewRating(star)}
-                      className={star <= reviewRating ? 'text-amber-500' : 'text-zinc-400'}
+                      type="submit"
+                      disabled={reviewBusy}
+                      className="px-4 py-2 text-xs font-medium bg-violet-700 hover:bg-violet-800 disabled:opacity-60 text-white rounded-md whitespace-nowrap"
                     >
-                      <Star className={`w-4 h-4 ${star <= reviewRating ? 'fill-current' : ''}`} />
+                      {reviewBusy ? 'Posting…' : myReview ? 'Update Review' : 'Post Review'}
                     </button>
-                  ))}
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={reviewComment}
-                    onChange={(e) => setReviewComment(e.target.value)}
-                    placeholder="Share sizing, fabric drape, and stitching notes..."
-                    className="flex-1 px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                  />
+                  </div>
+                  <div className="flex flex-col sm:flex-row sm:items-end gap-2.5 text-xs">
+                    {detailProduct.sizes && detailProduct.sizes.length > 0 && (
+                      <label className="space-y-1 sm:w-36 shrink-0">
+                        <span className="block text-[#6E6963] dark:text-zinc-400">Size you bought</span>
+                        <select
+                          value={reviewSize}
+                          onChange={(e) => setReviewSize(e.target.value)}
+                          className="w-full px-2.5 py-1.5 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                        >
+                          <option value="">Prefer not to say</option>
+                          {detailProduct.sizes.map((s) => (
+                            <option key={s} value={s}>{s}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <div className="space-y-1 flex-1 min-w-0">
+                      <span className="block text-[#6E6963] dark:text-zinc-400" id="review-fit-label">How did it fit?</span>
+                      <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[#F3EFE9] dark:bg-zinc-900" role="radiogroup" aria-labelledby="review-fit-label">
+                        {FIT_FEEDBACK_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={reviewFit === opt.value}
+                            onClick={() => setReviewFit((cur) => (cur === opt.value ? '' : opt.value))}
+                            className={`px-1.5 py-1.5 rounded text-[11px] font-medium whitespace-nowrap transition-colors ${
+                              reviewFit === opt.value
+                                ? 'bg-white dark:bg-zinc-700 text-violet-700 dark:text-white shadow-sm'
+                                : 'text-[#6E6963] dark:text-zinc-400 hover:text-[#141312] dark:hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  {reviewError && <p className="text-xs text-red-600" role="alert">{reviewError}</p>}
+                  {reviewNotice && <p className="text-xs text-emerald-700 dark:text-emerald-400">{reviewNotice}</p>}
+                </form>
+              ) : (
+                <div className="flex items-center justify-between gap-3 p-3 rounded-md bg-[#FAF8F5] dark:bg-zinc-900 text-xs">
+                  <span>Sign in to rate and review this piece.</span>
                   <button
-                    type="submit"
-                    className="px-4 py-2 text-xs font-medium bg-violet-700 text-white rounded-md"
+                    type="button"
+                    onClick={onRequireSignIn}
+                    className="px-3 py-1.5 font-medium bg-violet-700 text-white rounded-md"
                   >
-                    Post Review
+                    Log in
                   </button>
                 </div>
-              </form>
+              )}
 
-              <div className="space-y-2.5 max-h-52 overflow-y-auto">
+              <div className="space-y-2.5 max-h-60 overflow-y-auto">
                 {detailReviews.length === 0 ? (
-                  <p className="text-xs text-[#6E6963] dark:text-zinc-400">
-                    No customer reviews yet.
-                  </p>
+                  <p className="text-xs text-[#6E6963] dark:text-zinc-400">No reviews yet. Be the first to share how it fits.</p>
                 ) : (
                   detailReviews.map((r) => (
                     <div
                       key={r.id}
                       className="p-3 rounded-md border border-[#EFEAE2] dark:border-zinc-800 text-xs space-y-1"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => {
-                            setDetailProduct(null);
+                            closeProductDetail();
                             onSelectUsername(r.authorUsername);
                           }}
-                          className="font-semibold hover:text-violet-700 dark:hover:text-violet-400"
+                          className="font-semibold hover:text-violet-700 dark:hover:text-violet-400 truncate"
                         >
                           {r.authorName} (@{r.authorUsername})
                         </button>
-                        <span className="font-mono text-amber-600 dark:text-amber-400">
-                          {r.rating}/5 ★
+                        <span className="flex items-center gap-0.5 text-amber-500 shrink-0" aria-label={`${r.rating} out of 5`}>
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <Star key={n} className={`w-3 h-3 ${n <= r.rating ? 'fill-current' : 'text-zinc-300 dark:text-zinc-600'}`} />
+                          ))}
                         </span>
                       </div>
+                      {(r.sizePurchased || r.fitFeedback) && (
+                        <p className="flex flex-wrap gap-1.5 text-[11px]">
+                          {r.sizePurchased && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#F3EFE9] dark:bg-zinc-800 text-[#57524C] dark:text-zinc-300">
+                              Bought {r.sizePurchased}
+                            </span>
+                          )}
+                          {r.fitFeedback && (
+                            <span className="px-1.5 py-0.5 rounded bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300">
+                              {FIT_FEEDBACK_OPTIONS.find((o) => o.value === r.fitFeedback)?.label}
+                            </span>
+                          )}
+                        </p>
+                      )}
                       <p className="text-[#57524C] dark:text-zinc-300">{r.comment}</p>
+                      <div className="flex items-center justify-between text-[11px] text-[#6E6963] dark:text-zinc-500">
+                        <span>{new Date(r.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                        {currentUser && r.userId === currentUser.id && (
+                          <button type="button" onClick={handleDeleteReview} className="text-red-600 hover:underline">
+                            Delete
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))
                 )}
@@ -1131,7 +1364,8 @@ export function DiscoverView({
             })()}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Side-by-Side Product Comparison Modal */}
       {showCompareModal && compareProductIds.length > 0 && (

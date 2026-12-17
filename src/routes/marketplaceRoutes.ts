@@ -1365,9 +1365,13 @@ marketplaceRouter.get('/products/:id', optionalAuth, async (req: AuthRequest, re
         id: productReviews.id,
         rating: productReviews.rating,
         comment: productReviews.comment,
+        fitFeedback: productReviews.fitFeedback,
+        sizePurchased: productReviews.sizePurchased,
         createdAt: productReviews.createdAt,
+        userId: productReviews.userId,
         authorName: users.displayName,
         authorUsername: users.username,
+        authorAvatarUrl: users.avatarUrl,
       })
       .from(productReviews)
       .innerJoin(users, eq(productReviews.userId, users.id))
@@ -1383,34 +1387,83 @@ marketplaceRouter.get('/products/:id', optionalAuth, async (req: AuthRequest, re
 
 marketplaceRouter.post('/products/:id/reviews', requireAuth, async (req: AuthRequest, res) => {
   try {
+    const user = req.dbUser!;
     const productId = Number(req.params.id);
-    const rating = Math.min(5, Math.max(1, Number(req.body?.rating || 5)));
+    const rating = Math.round(Number(req.body?.rating));
     const comment = String(req.body?.comment || '').trim();
-    if (!comment) {
-      res.status(400).json({ error: 'Review comment is required.' });
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      res.status(400).json({ error: 'Choose a rating from 1 to 5 stars.' });
+      return;
+    }
+    if (comment.length < 3) {
+      res.status(400).json({ error: 'Write a few words about the fit or quality.' });
+      return;
+    }
+    const rawFit = req.body?.fitFeedback ?? '';
+    if (typeof rawFit !== 'string' || !['', 'runs_small', 'true_to_size', 'runs_large'].includes(rawFit)) {
+      res.status(400).json({ error: 'Fit feedback must be "runs small", "true to size" or "runs large".' });
+      return;
+    }
+    const rawSize = req.body?.sizePurchased ?? '';
+    if (typeof rawSize !== 'string' || rawSize.length > 20) {
+      res.status(400).json({ error: 'Choose the size you bought from the list.' });
+      return;
+    }
+    const fitFeedback = rawFit;
+    const sizePurchased = rawSize.trim();
+    const [product] = await db
+      .select({ id: products.id, sizes: products.sizes })
+      .from(products)
+      .where(eq(products.id, productId))
+      .limit(1);
+    if (!product) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    if (sizePurchased && !(product.sizes || []).includes(sizePurchased)) {
+      res.status(400).json({ error: `Size "${sizePurchased}" is not offered for this product.` });
       return;
     }
 
-    const [created] = await db
-      .insert(productReviews)
-      .values({
-        productId,
-        userId: req.dbUser!.id,
-        rating,
-        comment: comment.slice(0, 600),
-      })
-      .returning();
+    // One review per person per product: posting again updates it.
+    const [existing] = await db
+      .select({ id: productReviews.id })
+      .from(productReviews)
+      .where(and(eq(productReviews.productId, productId), eq(productReviews.userId, user.id)))
+      .orderBy(desc(productReviews.createdAt))
+      .limit(1);
+    const values = { rating, comment: comment.slice(0, 600), fitFeedback, sizePurchased };
+    const [saved] = existing
+      ? await db
+          .update(productReviews)
+          .set({ ...values, createdAt: new Date() })
+          .where(eq(productReviews.id, existing.id))
+          .returning()
+      : await db
+          .insert(productReviews)
+          .values({ productId, userId: user.id, ...values })
+          .returning();
 
-    res.status(201).json({
-      review: {
-        ...created,
-        authorName: req.dbUser!.displayName,
-        authorUsername: req.dbUser!.username,
-      },
+    res.status(existing ? 200 : 201).json({
+      updated: Boolean(existing),
+      review: { ...saved, authorName: user.displayName, authorUsername: user.username },
     });
   } catch (err) {
     console.error('Create product review error:', err);
     res.status(500).json({ error: 'Failed to submit review.' });
+  }
+});
+
+marketplaceRouter.delete('/products/:id/reviews/mine', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const deleted = await db
+      .delete(productReviews)
+      .where(and(eq(productReviews.productId, Number(req.params.id)), eq(productReviews.userId, req.dbUser!.id)))
+      .returning({ id: productReviews.id });
+    res.json({ deleted: deleted.length });
+  } catch (err) {
+    console.error('Delete product review error:', err);
+    res.status(500).json({ error: 'Failed to delete review.' });
   }
 });
 

@@ -516,6 +516,8 @@ export const productReviews = pgTable('product_reviews', {
     .notNull(),
   rating: integer('rating').default(5).notNull(),
   comment: text('comment').notNull(),
+  fitFeedback: text('fit_feedback').default('').notNull(), // '' | runs_small | true_to_size | runs_large
+  sizePurchased: text('size_purchased').default('').notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -1034,3 +1036,181 @@ export const userCredentials = pgTable('user_credentials', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+// ==========================================
+// SHOP THE LOOK: garments detected in a post, matched to catalog products
+// ==========================================
+
+export interface LookItem {
+  label: string; // e.g. "Beige double-breasted trench"
+  category: string;
+  color: string;
+  x: number; // hotspot centre, 0..1 from the left of the cover image
+  y: number; // 0..1 from the top
+  productIds: number[]; // best catalog matches first
+}
+
+export const postLooks = pgTable('post_looks', {
+  id: serial('id').primaryKey(),
+  postId: integer('post_id')
+    .references(() => posts.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  items: jsonb('items').$type<LookItem[]>().default([]).notNull(),
+  source: text('source').default('ai').notNull(), // ai | tags | text
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// ==========================================
+// FIT SCORE: body measurements and size charts
+// ==========================================
+
+export const fitProfiles = pgTable('fit_profiles', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  heightCm: integer('height_cm'),
+  weightKg: integer('weight_kg'),
+  chestCm: integer('chest_cm'),
+  waistCm: integer('waist_cm'),
+  hipCm: integer('hip_cm'),
+  usualTopSize: text('usual_top_size').default('').notNull(),
+  usualBottomSize: text('usual_bottom_size').default('').notNull(),
+  fitPreference: text('fit_preference').default('regular').notNull(), // slim | regular | relaxed
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+/** Per-size body measurements in cm, e.g. { "M": { "chest": 96, "waist": 81, "hip": 99 } }. */
+export const productSizeCharts = pgTable('product_size_charts', {
+  id: serial('id').primaryKey(),
+  productId: integer('product_id')
+    .references(() => products.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  chart: jsonb('chart').$type<Record<string, { chest?: number; waist?: number; hip?: number; length?: number }>>().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+// ==========================================
+// OCCASION PLANNER
+// ==========================================
+
+export const occasionPlans = pgTable(
+  'occasion_plans',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    occasion: text('occasion').notNull(), // haldi | mehendi | sangeet | wedding | reception | diwali | navratri | eid | office | date | travel | party | other
+    title: text('title').notNull(),
+    eventDate: text('event_date').default('').notNull(), // YYYY-MM-DD
+    city: text('city').default('').notNull(),
+    role: text('role').default('guest').notNull(), // guest | family | bride | groom | host
+    budgetInr: integer('budget_inr').default(0).notNull(),
+    notes: text('notes').default('').notNull(),
+    plan: jsonb('plan').$type<Record<string, unknown>>().default({}).notNull(), // generated looks
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('occasion_plans_user_idx').on(table.userId)],
+);
+
+// ==========================================
+// "WHICH ONE?" STYLE POLLS
+// ==========================================
+
+export const stylePolls = pgTable(
+  'style_polls',
+  {
+    id: serial('id').primaryKey(),
+    authorId: integer('author_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    question: text('question').notNull(),
+    optionALabel: text('option_a_label').default('').notNull(),
+    optionAImageUrl: text('option_a_image_url').notNull(),
+    optionAProductId: integer('option_a_product_id').references(() => products.id, { onDelete: 'set null' }),
+    optionBLabel: text('option_b_label').default('').notNull(),
+    optionBImageUrl: text('option_b_image_url').notNull(),
+    optionBProductId: integer('option_b_product_id').references(() => products.id, { onDelete: 'set null' }),
+    expiresAt: timestamp('expires_at').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('style_polls_expires_idx').on(table.expiresAt)],
+);
+
+export const stylePollVotes = pgTable(
+  'style_poll_votes',
+  {
+    id: serial('id').primaryKey(),
+    pollId: integer('poll_id')
+      .references(() => stylePolls.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    choice: text('choice').notNull(), // a | b
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('style_poll_votes_unique').on(table.pollId, table.userId)],
+);
+
+// ==========================================
+// RESELL & RENT (pre-loved marketplace)
+// ==========================================
+
+export const resaleListings = pgTable(
+  'resale_listings',
+  {
+    id: serial('id').primaryKey(),
+    sellerId: integer('seller_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    wardrobeItemId: integer('wardrobe_item_id').references(() => wardrobeItems.id, { onDelete: 'set null' }),
+    title: text('title').notNull(),
+    description: text('description').default('').notNull(),
+    category: text('category').notNull(),
+    brand: text('brand').default('').notNull(),
+    size: text('size').default('').notNull(),
+    color: text('color').default('').notNull(),
+    condition: text('condition').notNull(), // new_with_tags | like_new | good | fair
+    listingType: text('listing_type').notNull(), // sell | rent | both
+    priceInr: integer('price_inr').default(0).notNull(), // sale price
+    rentPerDayInr: integer('rent_per_day_inr').default(0).notNull(),
+    depositInr: integer('deposit_inr').default(0).notNull(),
+    city: text('city').default('').notNull(),
+    imageUrls: jsonb('image_urls').$type<string[]>().default([]).notNull(),
+    status: text('status').default('active').notNull(), // active | reserved | sold | removed
+    viewsCount: integer('views_count').default(0).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('resale_listings_status_idx').on(table.status, table.createdAt)],
+);
+
+export const resaleRequests = pgTable(
+  'resale_requests',
+  {
+    id: serial('id').primaryKey(),
+    listingId: integer('listing_id')
+      .references(() => resaleListings.id, { onDelete: 'cascade' })
+      .notNull(),
+    buyerId: integer('buyer_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    requestType: text('request_type').notNull(), // buy | rent
+    offerInr: integer('offer_inr').notNull(), // buy: offered price; rent: total rent for the dates
+    rentFrom: text('rent_from').default('').notNull(), // YYYY-MM-DD
+    rentTo: text('rent_to').default('').notNull(),
+    message: text('message').default('').notNull(),
+    status: text('status').default('pending').notNull(), // pending | accepted | declined | cancelled | completed
+    commissionInr: integer('commission_inr').default(0).notNull(), // platform fee, set when completed
+    conversationId: integer('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('resale_requests_listing_idx').on(table.listingId)],
+);

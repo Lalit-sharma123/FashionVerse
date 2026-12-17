@@ -8,6 +8,8 @@ import {
   Moon,
   PlusSquare,
   Settings,
+  CalendarHeart,
+  Recycle,
   Shirt,
   ShoppingBag,
   Sparkles,
@@ -27,8 +29,10 @@ import { OnboardingModal } from './components/OnboardingModal.tsx';
 import { MediaImage } from './components/MediaImage.tsx';
 import { MessagesView } from './components/MessagesView.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
+import { ResaleView } from './components/ResaleView.tsx';
+import { OccasionPlannerView } from './components/OccasionPlannerView.tsx';
 
-type SectionId = 'feed' | 'discover' | 'wardrobe' | 'ai-stylist' | 'marketplace' | 'messages' | 'profile';
+type SectionId = 'feed' | 'discover' | 'wardrobe' | 'ai-stylist' | 'marketplace' | 'messages' | 'profile' | 'resale' | 'occasions';
 type Portal = 'creator' | 'brand' | 'stylists' | 'community' | 'messages' | 'admin';
 
 interface NavEntry {
@@ -52,6 +56,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [marketplacePortal, setMarketplacePortal] = useState<Portal>('creator');
   const [portalKey, setPortalKey] = useState(0);
@@ -160,6 +165,8 @@ export default function App() {
     { key: 'stylist', label: 'AI Stylist', icon: Sparkles, active: section === 'ai-stylist', onClick: () => go('ai-stylist') },
     { key: 'messages', label: 'Messages', icon: MessageCircle, active: onMessages, onClick: () => go('messages') },
     { key: 'wardrobe', label: 'Wardrobe', icon: Shirt, active: section === 'wardrobe', onClick: () => go('wardrobe') },
+    { key: 'occasions', label: 'Occasions', icon: CalendarHeart, active: section === 'occasions', onClick: () => go('occasions') },
+    { key: 'resale', label: 'Pre-loved', icon: Recycle, active: section === 'resale', onClick: () => go('resale') },
     {
       key: 'market',
       label: 'Marketplace',
@@ -311,6 +318,9 @@ export default function App() {
           FashionVerse
         </button>
         <div className="flex items-center gap-5">
+          <button type="button" onClick={() => setMobileNavOpen(true)} aria-label="All sections">
+            <Menu className="w-6 h-6" strokeWidth={1.8} />
+          </button>
           <button type="button" onClick={() => setDarkMode((d) => !d)} aria-label="Switch appearance">
             {darkMode ? <Sun className="w-6 h-6" strokeWidth={1.8} /> : <Moon className="w-6 h-6" strokeWidth={1.8} />}
           </button>
@@ -374,6 +384,19 @@ export default function App() {
 
               {section === 'wardrobe' && <WardrobeView currentUser={currentUser} onRequireSignIn={handleSignIn} />}
 
+              {section === 'occasions' && (
+                <OccasionPlannerView currentUser={currentUser} onRequireSignIn={handleSignIn} onSelectUsername={openUserProfile} />
+              )}
+
+              {section === 'resale' && (
+                <ResaleView
+                  currentUser={currentUser}
+                  onRequireSignIn={handleSignIn}
+                  onSelectUsername={openUserProfile}
+                  onOpenMessages={handleMessageUser}
+                />
+              )}
+
               {section === 'ai-stylist' && <AiStylistView currentUser={currentUser} onRequireSignIn={handleSignIn} />}
 
               {section === 'marketplace' && (
@@ -419,6 +442,39 @@ export default function App() {
           {avatar('w-6 h-6', onOwnProfile && Boolean(currentUser))}
         </button>
       </nav>
+
+      {mobileNavOpen && (
+        <div className="md:hidden fixed inset-0 z-[60] bg-black/50" onClick={() => setMobileNavOpen(false)}>
+          <nav
+            className="absolute inset-x-0 bottom-0 rounded-t-2xl bg-white dark:bg-neutral-900 p-3 pb-6"
+            onClick={(e) => e.stopPropagation()}
+            aria-label="All sections"
+          >
+            <span className="block mx-auto mb-3 h-1 w-10 rounded-full bg-neutral-300 dark:bg-neutral-700" />
+            <div className="grid grid-cols-3 gap-2">
+              {primaryNav.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      setMobileNavOpen(false);
+                      item.onClick();
+                    }}
+                    className={`flex flex-col items-center gap-1.5 py-3 rounded-xl text-xs ${
+                      item.active ? 'bg-neutral-100 dark:bg-neutral-800 font-semibold' : 'hover:bg-neutral-50 dark:hover:bg-neutral-800'
+                    }`}
+                  >
+                    <Icon className="w-6 h-6" strokeWidth={item.active ? 2.4 : 1.8} />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        </div>
+      )}
 
       <AuthModal
         open={authOpen && !currentUser}
