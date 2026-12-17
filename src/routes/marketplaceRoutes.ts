@@ -1020,6 +1020,8 @@ marketplaceRouter.get('/products', optionalAuth, async (req: AuthRequest, res) =
         merchantUrl: products.merchantUrl,
         inStock: products.inStock,
         clicksCount: products.clicksCount,
+        tags: products.tags,
+        attributes: products.attributes,
       })
       .from(products)
       .innerJoin(brands, eq(products.brandId, brands.id))
@@ -1349,6 +1351,8 @@ marketplaceRouter.get('/products/:id', optionalAuth, async (req: AuthRequest, re
         merchantUrl: products.merchantUrl,
         inStock: products.inStock,
         clicksCount: products.clicksCount,
+        tags: products.tags,
+        attributes: products.attributes,
       })
       .from(products)
       .innerJoin(brands, eq(products.brandId, brands.id))

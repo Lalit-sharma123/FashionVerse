@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { BadgeCheck, ChevronDown, Cpu, Info, Loader2, Pencil, RotateCcw, Ruler, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, BadgeCheck, ChevronDown, Cpu, Info, Pencil, RotateCcw, Ruler, Trash2, Users } from 'lucide-react';
 import { authFetch, optionalAuthFetch } from '../lib/auth.ts';
 import type { UserProfile } from '../types/fashionverse.ts';
 import { FitProfileDialog } from './FitScore.tsx';
@@ -42,6 +42,7 @@ export interface FitPrediction {
   fabric: { stretch: string; fitType: string; fabric: string } | null;
   sizes: SizePrediction[];
   explanation: string[];
+  measurementWarnings?: string[];
 }
 
 interface MyFeedback {
@@ -111,6 +112,8 @@ function formatCm(n: number | null | undefined): string {
 // Panel
 // ---------------------------------------------------------------------------
 
+export type FitPanelStatus = 'loading' | 'ready' | 'fallback';
+
 interface FitIntelligencePanelProps {
   productId: number;
   currentUser: UserProfile | null;
@@ -119,6 +122,12 @@ interface FitIntelligencePanelProps {
   refreshKey?: number;
   /** Called after the shopper saves their fit profile from this panel. */
   onProfileSaved?: () => void;
+  /**
+   * Reports whether the panel is showing a prediction ('ready'), or has nothing to show because the
+   * engine is unavailable or the product has no sizes ('fallback'), so the page can show the simpler
+   * Fit Score card instead of two size widgets.
+   */
+  onStatus?: (status: FitPanelStatus) => void;
 }
 
 type LoadState =
@@ -128,16 +137,58 @@ type LoadState =
   | { kind: 'hidden' }
   | { kind: 'error'; message: string };
 
-export function FitIntelligencePanel({ productId, currentUser, onRequireSignIn, refreshKey = 0, onProfileSaved }: FitIntelligencePanelProps) {
+interface ReviewSummary {
+  total: number;
+  text: string;
+}
+
+const FIT_TEXT: Record<OverallFit, string> = {
+  tight: 'text-amber-700 dark:text-amber-400',
+  perfect: 'text-emerald-700 dark:text-emerald-400',
+  loose: 'text-sky-700 dark:text-sky-400',
+};
+const AREA_TEXT: Record<AreaFit, string> = {
+  tight: 'text-amber-700 dark:text-amber-400',
+  regular: 'text-emerald-700 dark:text-emerald-400',
+  loose: 'text-sky-700 dark:text-sky-400',
+};
+const AREA_SEGMENT_IDLE: Record<AreaFit, string> = {
+  tight: 'bg-amber-100 dark:bg-amber-950/60',
+  regular: 'bg-emerald-100 dark:bg-emerald-950/60',
+  loose: 'bg-sky-100 dark:bg-sky-950/60',
+};
+
+const SHELL = 'rounded-xl border border-[#E7E2DA] dark:border-zinc-800 bg-[#FBF9F6] dark:bg-zinc-900/40 p-4 text-sm';
+const MUTED = 'text-[#6E6963] dark:text-zinc-400';
+const LINK = 'font-semibold text-violet-700 hover:text-violet-800 dark:text-violet-400 dark:hover:text-violet-300';
+
+function confidenceWord(pct: number): string {
+  if (pct >= 75) return 'High confidence';
+  if (pct >= 50) return 'Good confidence';
+  return 'Low confidence';
+}
+
+function formatEase(n: number | null): string {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return '';
+  const r = Math.round(n);
+  if (r === 0) return 'no room';
+  return r > 0 ? `+${r} cm` : `${r} cm`;
+}
+
+export function FitIntelligencePanel({ productId, currentUser, onRequireSignIn, refreshKey = 0, onProfileSaved, onStatus }: FitIntelligencePanelProps) {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
   const [selected, setSelected] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [showNumbers, setShowNumbers] = useState(false);
+  const [reviews, setReviews] = useState<ReviewSummary | null>(null);
   const userId = currentUser?.id ?? null;
+  const onStatusRef = useRef(onStatus);
+  onStatusRef.current = onStatus;
 
   useEffect(() => {
     let cancelled = false;
-    setState((s) => (s.kind === 'ready' ? s : { kind: 'loading' }));
+    setState((s) => (s.kind === 'ready' && s.prediction.productId === productId ? s : { kind: 'loading' }));
     optionalAuthFetch(`/api/v1/products/${productId}/fit-prediction`)
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
@@ -161,6 +212,27 @@ export function FitIntelligencePanel({ productId, currentUser, onRequireSignIn, 
     };
   }, [productId, userId, refreshKey, tick]);
 
+  // What other shoppers said about the fit (from reviews); shown as one line under the prediction.
+  useEffect(() => {
+    let cancelled = false;
+    setReviews(null);
+    optionalAuthFetch(`/api/v1/products/${productId}/fit`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.reviewSummary) setReviews(data.reviewSummary as ReviewSummary);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [productId, refreshKey]);
+
+  const stale = state.kind === 'ready' && state.prediction.productId !== productId;
+  const status: FitPanelStatus = state.kind === 'loading' || stale ? 'loading' : state.kind === 'ready' ? 'ready' : 'fallback';
+  useEffect(() => {
+    onStatusRef.current?.(status);
+  }, [status]);
+
   const openProfile = () => {
     if (!currentUser) {
       onRequireSignIn();
@@ -169,178 +241,265 @@ export function FitIntelligencePanel({ productId, currentUser, onRequireSignIn, 
     setProfileOpen(true);
   };
 
-  const shell = 'rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 p-3.5 text-sm';
-
   if (state.kind === 'hidden') return null;
-  // A different product is still loading: don't show the previous product's sizes meanwhile.
-  if (state.kind === 'loading' || (state.kind === 'ready' && state.prediction.productId !== productId)) {
+  if (status === 'loading') {
     return (
-      <div className={`${shell} flex items-center gap-2 text-neutral-500`} aria-busy="true">
-        <Loader2 className="w-4 h-4 animate-spin" />
-        <span className="text-xs">Checking how each size fits…</span>
+      <div className={`${SHELL} space-y-3`} aria-busy="true" aria-label="Checking how each size fits">
+        <div className="flex items-center gap-3 animate-pulse">
+          <div className="w-12 h-12 rounded-full bg-[#EFEAE2] dark:bg-zinc-800" />
+          <div className="flex-1 space-y-2">
+            <div className="h-2.5 w-24 rounded bg-[#EFEAE2] dark:bg-zinc-800" />
+            <div className="h-3 w-40 rounded bg-[#EFEAE2] dark:bg-zinc-800" />
+          </div>
+        </div>
+        <div className="flex gap-1.5 animate-pulse">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="flex-1 h-12 rounded-lg bg-[#EFEAE2] dark:bg-zinc-800" />
+          ))}
+        </div>
       </div>
     );
   }
   if (state.kind === 'unavailable' || state.kind === 'error') {
     return (
-      <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-neutral-400 dark:text-neutral-500" data-testid="fit-intel-unavailable">
+      <div className={`flex items-center justify-between gap-2 px-1 text-[11px] ${MUTED}`} data-testid="fit-intel-unavailable">
         <span className="flex items-center gap-1.5">
           <Info className="w-3.5 h-3.5 shrink-0" />
-          {state.kind === 'unavailable' ? 'Detailed fit predictions are unavailable right now.' : state.message}
+          {state.kind === 'unavailable' ? 'Detailed fit by body area is unavailable right now.' : state.message}
         </span>
-        <button type="button" onClick={() => setTick((n) => n + 1)} className="font-semibold text-violet-600 hover:text-violet-700 shrink-0">
+        <button type="button" onClick={() => setTick((n) => n + 1)} className={`${LINK} shrink-0`}>
           Retry
         </button>
       </div>
     );
   }
+  if (state.kind !== 'ready') return null;
 
   const p = state.prediction;
   const selectedSize = p.sizes.find((s) => s.size === selected) ?? null;
+  const recommended = p.sizes.find((s) => s.size === p.recommendedSize) ?? null;
   const confidence = Math.round(Math.max(0, Math.min(1, p.confidence || 0)) * 100);
   const anyFit = p.sizes.some((s) => s.fit);
-  const engineBadge =
-    p.engine?.type === 'ml' ? `ML model ${p.engine.modelVersion ? `v${p.engine.modelVersion}` : ''}`.trim() : p.engine?.label || 'Measurement-based';
-
-  const profileDialog = (
-    <FitProfileDialog
-      open={profileOpen}
-      onClose={() => setProfileOpen(false)}
-      onSaved={() => {
-        setTick((n) => n + 1);
-        onProfileSaved?.();
-      }}
-    />
-  );
+  const warnings = p.measurementWarnings ?? [];
+  const explanation = (p.explanation ?? []).filter((line) => !warnings.includes(line) && !line.startsWith('Please check your fit profile'));
+  const [headline, ...reasons] = explanation;
+  const engineLabel =
+    p.engine?.type === 'ml' ? `Fit model${p.engine.modelVersion ? ` v${p.engine.modelVersion}` : ''}` : 'Measurement-based';
+  const details = [
+    p.fabric?.fabric || null,
+    p.fabric?.stretch ? STRETCH_LABEL[p.fabric.stretch] ?? `${p.fabric.stretch} stretch` : null,
+    p.fabric?.fitType ? `${p.fabric.fitType} fit` : null,
+    p.chart?.source === 'brand' ? 'brand size chart' : p.chart?.source === 'standard' ? 'standard size chart' : null,
+  ].filter(Boolean) as string[];
+  const showPrediction = !p.needsProfile && Boolean(p.recommendedSize);
 
   return (
-    <section className={`${shell} space-y-3`} aria-label="Fit intelligence" data-testid="fit-intel-panel">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-[11px] uppercase tracking-wide text-neutral-500 dark:text-neutral-400">Size &amp; fit by body area</p>
-          {p.recommendedSize && !p.needsProfile ? (
-            <p className="text-base font-semibold">
-              Best size: <span className="text-violet-600 dark:text-violet-400">{p.recommendedSize}</span>
-              <span className="ml-2 text-xs font-medium text-neutral-500 dark:text-neutral-400 tabular-nums whitespace-nowrap">{confidence}% confidence</span>
+    <section className={`${SHELL} space-y-4`} aria-label="Size and fit" data-testid="fit-intel-panel">
+      {/* Recommendation */}
+      {showPrediction ? (
+        <div className="flex items-center gap-3">
+          <div
+            className="w-12 h-12 shrink-0 rounded-full bg-violet-700 text-white flex items-center justify-center font-semibold text-base tracking-tight"
+            aria-hidden="true"
+          >
+            {p.recommendedSize}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className={`text-[11px] uppercase tracking-wider ${MUTED}`}>Your best size</p>
+            <p className="font-semibold leading-snug">
+              Size {p.recommendedSize}
+              {recommended?.fit && <span className={FIT_TEXT[recommended.fit]}> · {OVERALL_LABEL[recommended.fit]}</span>}
             </p>
-          ) : (
-            <p className="text-sm font-semibold">See how each size fits you</p>
-          )}
-        </div>
-        <span
-          className="inline-flex items-center gap-1 shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold border border-violet-200 dark:border-violet-900 text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-950/40"
-          title={p.engine?.type === 'ml' ? 'Predicted by a trained fit model' : 'Predicted from body and garment measurements'}
-        >
-          {p.engine?.type === 'ml' ? <Cpu className="w-3 h-3" /> : <Ruler className="w-3 h-3" />}
-          {engineBadge}
-        </span>
-      </div>
-
-      {p.needsProfile && (
-        <div className="rounded-lg bg-violet-50 dark:bg-violet-950/30 border border-violet-100 dark:border-violet-900/60 p-2.5 space-y-2">
-          <p className="text-xs text-neutral-700 dark:text-neutral-300">
-            {currentUser
-              ? 'Add your measurements to see whether each size will feel tight, regular or loose at the chest, waist, shoulders and more.'
-              : 'Sign in and add your measurements to see how each size fits you, area by area.'}
-          </p>
+            <p className={`text-[11px] tabular-nums ${confidence < 50 ? 'text-amber-700 dark:text-amber-400' : MUTED}`}>
+              {confidenceWord(confidence)} · {confidence}%
+            </p>
+          </div>
           <button
             type="button"
             onClick={openProfile}
-            className="w-full px-3 py-1.5 text-xs font-semibold rounded-lg bg-violet-600 hover:bg-violet-700 text-white"
+            className={`inline-flex items-center gap-1 shrink-0 px-2.5 py-1.5 rounded-full border border-[#E7E2DA] dark:border-zinc-700 text-[11px] font-semibold hover:border-violet-400 hover:text-violet-700 dark:hover:text-violet-300 ${MUTED}`}
+            aria-label="Edit your measurements"
+            title="Edit your measurements"
           >
-            {currentUser ? 'Add your measurements' : 'Sign in to see your fit'}
+            <Pencil className="w-3 h-3" />
+            <span className="hidden sm:inline">Edit</span>
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-start gap-3">
+          <span className="w-10 h-10 shrink-0 rounded-full bg-violet-700/10 text-violet-700 dark:text-violet-300 flex items-center justify-center">
+            <Ruler className="w-5 h-5" />
+          </span>
+          <div className="min-w-0 flex-1 space-y-2">
+            <div>
+              <p className="font-semibold">Find your size</p>
+              <p className={`text-xs ${MUTED}`}>
+                {currentUser
+                  ? 'Add your measurements once to see how every size fits at the chest, waist, shoulders and more.'
+                  : 'Sign in and add your measurements to see how every size fits you.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openProfile}
+              className="px-4 py-2 text-xs font-semibold rounded-full bg-violet-700 hover:bg-violet-800 text-white"
+            >
+              {currentUser ? 'Add your measurements' : 'Sign in to see your fit'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {warnings.length > 0 && (
+        <div
+          className="rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-900 dark:text-amber-200 space-y-1.5"
+          role="alert"
+        >
+          <p className="flex items-center gap-1.5 font-semibold">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            Your measurements look unusual
+          </p>
+          <ul className="list-disc pl-5 space-y-0.5">
+            {warnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+          <p>This size is a guess until they are fixed. Measure in centimetres, around the fullest part.</p>
+          <button
+            type="button"
+            onClick={openProfile}
+            className="px-3 py-1 rounded-full border border-amber-400 dark:border-amber-700 font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50"
+          >
+            Update measurements
           </button>
         </div>
       )}
 
+      {showPrediction && headline && <p className="text-xs leading-relaxed">{headline}</p>}
+
       {!p.needsProfile && p.missingMeasurements?.length > 0 && (
-        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-          Add your {p.missingMeasurements.map(areaLabel).map((s) => s.toLowerCase()).join(', ')} for a sharper prediction.{' '}
-          <button type="button" onClick={openProfile} className="font-semibold text-violet-600 hover:text-violet-700 dark:text-violet-400">
-            Update measurements
+        <p className={`text-[11px] ${MUTED}`}>
+          Add your {p.missingMeasurements.map((a) => areaLabel(a).toLowerCase()).join(', ')} for a sharper prediction.{' '}
+          <button type="button" onClick={openProfile} className={LINK}>
+            Add now
           </button>
         </p>
       )}
 
-      {anyFit && (
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Size">
-            {p.sizes.map((s) => {
-              const active = s.size === selected;
-              const color = s.fit ? CHIP_COLOR[s.fit] : 'border-neutral-300 text-neutral-600 dark:border-neutral-700 dark:text-neutral-300';
-              return (
-                <button
-                  key={s.size}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => setSelected(s.size)}
-                  title={s.available ? (s.fit ? OVERALL_LABEL[s.fit] : 'No prediction') : 'Not stocked'}
-                  className={`relative min-w-[2.5rem] px-2 py-1 rounded-md border text-xs font-semibold transition-shadow ${color} ${
-                    active ? 'ring-2 ring-violet-600 ring-offset-1 ring-offset-white dark:ring-offset-neutral-950' : ''
-                  } ${s.available ? '' : 'opacity-50 line-through'}`}
-                >
-                  {s.size}
-                  {s.size === p.recommendedSize && !p.needsProfile && (
-                    <span className="absolute -top-1.5 -right-1.5 w-3 h-3 rounded-full bg-violet-600 border-2 border-white dark:border-neutral-950" aria-label="Recommended" />
-                  )}
-                </button>
-              );
-            })}
+      {/* Size picker: each size shows how it fits you */}
+      <div className="space-y-2">
+        <p className={`text-[11px] uppercase tracking-wider ${MUTED}`}>{anyFit ? 'How each size fits you' : 'Sizes'}</p>
+        <div className="flex flex-wrap gap-1.5 pt-1" role="radiogroup" aria-label="Size">
+          {p.sizes.map((s) => {
+            const active = s.size === selected;
+            const best = showPrediction && s.size === p.recommendedSize;
+            return (
+              <button
+                key={s.size}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={!s.fit}
+                onClick={() => setSelected(s.size)}
+                aria-label={`Size ${s.size}${s.fit ? `: ${OVERALL_LABEL[s.fit]}` : ''}${best ? ', recommended' : ''}${s.available ? '' : ', not in stock'}`}
+                className={`relative flex-1 min-w-[3.25rem] max-w-[5rem] flex flex-col items-center justify-center gap-0.5 px-1.5 ${anyFit ? 'pt-2 pb-1.5' : 'py-2'} rounded-lg border transition-colors disabled:cursor-default ${
+                  active
+                    ? 'border-violet-700 bg-violet-50 dark:bg-violet-950/40 ring-1 ring-violet-700'
+                    : 'border-[#E7E2DA] dark:border-zinc-700 bg-white dark:bg-zinc-900 enabled:hover:border-[#B9B2A8] dark:enabled:hover:border-zinc-500'
+                }`}
+              >
+                {best && (
+                  <span className="absolute -top-2 left-1/2 -translate-x-1/2 px-1.5 rounded-full bg-violet-700 text-white text-[9px] font-bold uppercase tracking-wide leading-4">
+                    Best
+                  </span>
+                )}
+                <span className={`text-sm font-semibold ${s.available ? '' : 'line-through opacity-50'}`}>{s.size}</span>
+                {s.fit ? (
+                  <span className={`flex items-center gap-1 text-[10px] font-medium ${FIT_TEXT[s.fit]}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${DOT_COLOR[s.fit]}`} />
+                    {OVERALL_SHORT[s.fit]}
+                  </span>
+                ) : (
+                  !s.available && <span className={`text-[10px] ${MUTED}`}>Sold out</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Fit of the selected size, area by area */}
+      {selectedSize && selectedSize.fit && selectedSize.areas.length > 0 && (
+        <div className="rounded-lg bg-white dark:bg-zinc-900 border border-[#E7E2DA] dark:border-zinc-800 p-3 space-y-2.5" data-testid="fit-intel-size-detail">
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="text-xs font-semibold">
+              Size {selectedSize.size} on you
+              {!selectedSize.available && <span className="font-normal text-red-600"> · not in stock</span>}
+            </p>
+            <p className={`text-[11px] ${MUTED}`}>
+              <span className={`font-semibold ${FIT_TEXT[selectedSize.fit]}`}>{OVERALL_LABEL[selectedSize.fit]}</span>
+              {typeof selectedSize.probabilities?.[selectedSize.fit] === 'number' &&
+                ` · ${Math.round((selectedSize.probabilities[selectedSize.fit] ?? 0) * 100)}% likely`}
+            </p>
           </div>
-          <div className="flex items-center gap-3 text-[10px] text-neutral-500 dark:text-neutral-400">
-            {(['tight', 'perfect', 'loose'] as OverallFit[]).map((f) => (
-              <span key={f} className="inline-flex items-center gap-1">
-                <span className={`w-2 h-2 rounded-full ${DOT_COLOR[f]}`} />
-                {OVERALL_SHORT[f]}
-              </span>
+          <ul className="space-y-2">
+            {selectedSize.areas.map((a) => (
+              <AreaRow key={a.area} area={a} />
             ))}
-          </div>
-        </div>
-      )}
-
-      {selectedSize && selectedSize.fit && (
-        <div className="space-y-2" data-testid="fit-intel-size-detail">
-          <p className="text-xs">
-            <span className="font-semibold">Size {selectedSize.size}:</span>{' '}
-            <span className="text-neutral-600 dark:text-neutral-300">{OVERALL_LABEL[selectedSize.fit]}</span>
-            {selectedSize.probabilities && typeof selectedSize.probabilities[selectedSize.fit] === 'number' && (
-              <span className="text-neutral-400"> · {Math.round((selectedSize.probabilities[selectedSize.fit] ?? 0) * 100)}% likely</span>
-            )}
-            {!selectedSize.available && <span className="text-red-600"> · not stocked</span>}
-          </p>
-          {selectedSize.areas.length > 0 && (
-            <ul className="space-y-2">
-              {selectedSize.areas.map((a) => (
-                <AreaMeter key={a.area} area={a} />
-              ))}
-            </ul>
+          </ul>
+          {showNumbers && (
+            <table className="w-full text-[11px] tabular-nums">
+              <thead className={MUTED}>
+                <tr>
+                  <th className="text-left font-medium py-1">Area</th>
+                  <th className="text-right font-medium">You</th>
+                  <th className="text-right font-medium">Garment</th>
+                  <th className="text-right font-medium">Room</th>
+                </tr>
+              </thead>
+              <tbody>
+                {selectedSize.areas.map((a) => (
+                  <tr key={a.area} className="border-t border-[#EFEAE2] dark:border-zinc-800">
+                    <td className="py-1">{areaLabel(a.area)}</td>
+                    <td className="text-right">{formatCm(a.bodyCm)}</td>
+                    <td className="text-right">{formatCm(a.garmentCm)}</td>
+                    <td className="text-right">{formatEase(a.easeCm) || '–'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
+          <button type="button" onClick={() => setShowNumbers((v) => !v)} className={`text-[11px] ${LINK}`} aria-expanded={showNumbers}>
+            {showNumbers ? 'Hide measurements' : 'Show measurements'}
+          </button>
         </div>
       )}
 
-      {p.explanation?.length > 0 && (
-        <ul className="space-y-1 text-xs text-neutral-600 dark:text-neutral-300 list-disc pl-4">
-          {p.explanation.slice(0, 6).map((line, i) => (
-            <li key={i}>{line}</li>
-          ))}
-        </ul>
+      {showPrediction && reasons.length > 0 && (
+        <details className="group text-xs">
+          <summary className={`flex items-center gap-1 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden ${LINK}`}>
+            Why this size?
+            <ChevronDown className="w-3.5 h-3.5 transition-transform group-open:rotate-180" />
+          </summary>
+          <ul className={`mt-2 space-y-1 list-disc pl-4 ${MUTED}`}>
+            {reasons.slice(0, 5).map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </details>
       )}
 
-      {(p.fabric || p.chart) && (
-        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-          {[
-            p.fabric?.fabric ? p.fabric.fabric : null,
-            p.fabric?.stretch ? STRETCH_LABEL[p.fabric.stretch] ?? `${p.fabric.stretch} stretch` : null,
-            p.fabric?.fitType ? `${p.fabric.fitType} fit` : null,
-            p.chart?.source === 'brand'
-              ? `brand size chart${p.chart.type === 'garment' ? ' (garment measurements)' : ''}`
-              : p.chart?.source === 'standard'
-                ? 'standard size chart'
-                : null,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
+      {reviews && reviews.total > 0 && (
+        <p className={`flex items-start gap-1.5 text-xs ${MUTED}`}>
+          <Users className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+          <span>{reviews.text}</span>
+        </p>
+      )}
+
+      {(details.length > 0 || showPrediction) && (
+        <p className={`flex items-center gap-1.5 text-[11px] ${MUTED}`}>
+          {p.engine?.type === 'ml' ? <Cpu className="w-3 h-3 shrink-0" /> : <Ruler className="w-3 h-3 shrink-0" />}
+          <span>{(showPrediction ? [...details, engineLabel] : details).join(' · ')}</span>
         </p>
       )}
 
@@ -354,38 +513,41 @@ export function FitIntelligencePanel({ productId, currentUser, onRequireSignIn, 
         onOpenProfile={openProfile}
         onSaved={() => setTick((n) => n + 1)}
       />
-      {profileDialog}
+      <FitProfileDialog
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        onSaved={() => {
+          setTick((n) => n + 1);
+          onProfileSaved?.();
+        }}
+      />
     </section>
   );
 }
 
-function AreaMeter({ area }: { area: AreaPrediction }) {
+function AreaRow({ area }: { area: AreaPrediction }) {
   const segments: AreaFit[] = ['tight', 'regular', 'loose'];
+  const ease = formatEase(area.easeCm);
   return (
-    <li className="space-y-1">
-      <div className="flex items-baseline justify-between gap-2 text-xs">
-        <span className="font-medium">{areaLabel(area.area)}</span>
-        <span className="text-[11px] text-neutral-500 dark:text-neutral-400 tabular-nums">
-          body {formatCm(area.bodyCm)} · garment {formatCm(area.garmentCm)}
-        </span>
-      </div>
-      <div className="grid grid-cols-3 gap-0.5" role="meter" aria-label={`${areaLabel(area.area)}: ${area.fit}`} aria-valuetext={area.fit}>
-        {segments.map((seg) => (
-          <div key={seg} className="space-y-0.5">
-            <div
-              className={`h-1.5 rounded-full ${seg === area.fit ? AREA_SEGMENT_COLOR[seg] : 'bg-neutral-200 dark:bg-neutral-800'}`}
-            />
-            <p
-              className={`text-[10px] text-center capitalize ${
-                seg === area.fit ? 'font-semibold text-neutral-800 dark:text-neutral-100' : 'text-neutral-400 dark:text-neutral-500'
-              }`}
-            >
-              {seg}
-            </p>
-          </div>
+    <li
+      className="grid grid-cols-[4.25rem_minmax(3rem,1fr)_5.75rem] items-center gap-x-3"
+      title={[area.note, area.bodyCm != null ? `you ${formatCm(area.bodyCm)}, garment ${formatCm(area.garmentCm)}` : ''].filter(Boolean).join(' · ')}
+    >
+      <span className="text-xs font-medium truncate">{areaLabel(area.area)}</span>
+      <span className="grid grid-cols-3 gap-0.5" role="meter" aria-label={`${areaLabel(area.area)}: ${area.fit}`} aria-valuetext={area.fit}>
+        {segments.map((seg, i) => (
+          <span
+            key={seg}
+            className={`h-2 ${i === 0 ? 'rounded-l-full' : ''} ${i === 2 ? 'rounded-r-full' : ''} ${
+              seg === area.fit ? AREA_SEGMENT_COLOR[seg] : AREA_SEGMENT_IDLE[seg]
+            }`}
+          />
         ))}
-      </div>
-      {area.note && <p className="text-[11px] text-neutral-500 dark:text-neutral-400">{area.note}</p>}
+      </span>
+      <span className="text-[11px] text-right tabular-nums whitespace-nowrap">
+        <span className={`font-semibold capitalize ${AREA_TEXT[area.fit]}`}>{area.fit}</span>
+        {ease && <span className={MUTED}> {ease}</span>}
+      </span>
     </li>
   );
 }
@@ -472,7 +634,7 @@ function FitFeedbackSection({
 
   if (!currentUser) {
     return (
-      <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2">
+      <div className="pt-3 border-t border-[#E7E2DA] dark:border-zinc-800 flex items-center justify-between gap-2">
         <span className="text-xs text-neutral-500 dark:text-neutral-400">Bought it? Tell others how it fitted.</span>
         <button type="button" onClick={onRequireSignIn} className="text-xs font-semibold text-violet-600 hover:text-violet-700 shrink-0">
           Sign in to share
@@ -546,7 +708,7 @@ function FitFeedbackSection({
     'w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 focus:outline-none focus:ring-2 focus:ring-violet-600/40';
 
   return (
-    <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 space-y-2" data-testid="fit-feedback">
+    <div className="pt-3 border-t border-[#E7E2DA] dark:border-zinc-800 space-y-2" data-testid="fit-feedback">
       {mine && mine.feedback.length > 0 && (
         <ul className="space-y-1.5">
           {mine.feedback.map((fb) => (

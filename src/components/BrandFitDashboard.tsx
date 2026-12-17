@@ -451,7 +451,7 @@ function EmptyExplainer() {
 
 type ChartGrid = Record<string, Record<string, string>>;
 
-function SizeChartEditor({ product, onSaved }: { product: Product; onSaved: () => void }) {
+export function SizeChartEditor({ product, onSaved }: { product: Product; onSaved: () => void }) {
   const [loading, setLoading] = useState(true);
   const [areas, setAreas] = useState<string[]>([]);
   const [grid, setGrid] = useState<ChartGrid>({});

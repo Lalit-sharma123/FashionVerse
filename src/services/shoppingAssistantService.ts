@@ -487,9 +487,11 @@ export function finalPrice(priceInr: number, discountPct: number): number {
 function groupOf(category: string, name: string): GroupId | null {
   const cat = category.toLowerCase();
   const byCat = GROUP_IDS.find((g) => GROUPS[g].words.some((w) => hasWord(cat, w)));
-  if (byCat) return byCat;
   const nm = name.toLowerCase().replace(/t-shirts?/g, 'tee');
-  return GROUP_IDS.find((g) => GROUPS[g].words.some((w) => hasWord(nm, w))) ?? null;
+  const byName = GROUP_IDS.find((g) => GROUPS[g].words.some((w) => hasWord(nm, w))) ?? null;
+  // Broad standard categories ("Tops", "Bottoms") defer to a more specific product word in the name ("Linen Shirt").
+  if (byCat && byName && byName !== byCat && /^(tops|bottoms|apparel|clothing)$/.test(cat.trim())) return byName;
+  return byCat ?? byName;
 }
 
 function colorIdsOf(colors: string[]): ColorId[] {
@@ -583,7 +585,7 @@ async function loadCatalog(): Promise<Enriched[]> {
       id: products.id, name: products.name, description: products.description, category: products.category,
       priceInr: products.priceInr, discountPct: products.discountPct, imageUrl: products.imageUrl, merchantUrl: products.merchantUrl,
       colors: products.colors, sizes: products.sizes, inStock: products.inStock, clicksCount: products.clicksCount,
-      brandName: brands.name, brandVerified: brands.isVerified,
+      brandName: brands.name, brandVerified: brands.isVerified, tags: products.tags, attributes: products.attributes,
     })
     .from(products)
     .innerJoin(brands, eq(products.brandId, brands.id))
@@ -597,18 +599,29 @@ async function loadCatalog(): Promise<Enriched[]> {
         .groupBy(productReviews.productId)
     : [];
   const rMap = new Map(ratings.map((r) => [r.productId, { rating: Number(r.avgRating), n: Number(r.n) }]));
-  return rows.map((r) => ({
+  return rows.map(({ tags, attributes, ...r }) => {
+    // Tags and attributes from the Listing Assistant make products findable by fabric, occasion and style.
+    const attrText = Object.values(attributes ?? {}).flat().join(' ');
+    const extra = `${(tags ?? []).join(' ')} ${attrText}`;
+    const attrGender = typeof attributes?.gender === 'string' ? attributes.gender.toLowerCase() : '';
+    return {
     ...r,
     colors: Array.isArray(r.colors) ? r.colors : [],
     sizes: Array.isArray(r.sizes) ? r.sizes : [],
     group: groupOf(r.category, r.name),
-    gender: productGender(`${r.name} ${r.category} ${r.description}`.toLowerCase(), groupOf(r.category, r.name)),
+    gender:
+      attrGender === 'women' || attrGender === 'men'
+        ? (attrGender as Gender)
+        : attrGender === 'unisex'
+          ? null
+          : productGender(`${r.name} ${r.category} ${r.description}`.toLowerCase(), groupOf(r.category, r.name)),
     colorIds: colorIdsOf(Array.isArray(r.colors) ? r.colors : []),
     finalPriceInr: finalPrice(r.priceInr, r.discountPct),
-    text: `${r.name} ${r.category} ${r.description} ${(r.colors ?? []).join(' ')}`.toLowerCase(),
+    text: `${r.name} ${r.category} ${r.description} ${(r.colors ?? []).join(' ')} ${extra}`.toLowerCase(),
     rating: rMap.get(r.id)?.rating ?? null,
     reviewCount: rMap.get(r.id)?.n ?? 0,
-  }));
+    };
+  });
 }
 
 interface FilterResult {

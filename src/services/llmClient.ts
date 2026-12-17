@@ -40,6 +40,10 @@ function modelConfig(role: Role): ModelConfig | null {
   };
 }
 
+export function hasTextModel(): boolean {
+  return modelConfig('text') !== null;
+}
+
 export function hasVisionModel(): boolean {
   return modelConfig('vision') !== null;
 }

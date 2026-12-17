@@ -474,6 +474,9 @@ export const products = pgTable('products', {
   merchantUrl: text('merchant_url').default('https://fashionverse.shop').notNull(),
   inStock: boolean('in_stock').default(true).notNull(),
   clicksCount: integer('clicks_count').default(0).notNull(),
+  // Search tags and structured attributes (fabric, fit, pattern, occasion, care…), set by the brand or the Listing Assistant.
+  tags: jsonb('tags').$type<string[]>().default([]).notNull(),
+  attributes: jsonb('attributes').$type<Record<string, string | string[]>>().default({}).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -1364,4 +1367,27 @@ export const fitTrainingRuns = pgTable(
     finishedAt: timestamp('finished_at'),
   },
   (table) => [index('fit_training_runs_status_idx').on(table.status, table.createdAt)],
+);
+
+// ==========================================
+// LISTING ASSISTANT
+// ==========================================
+
+/** One published Listing Assistant change: the fields before and after, so the brand can undo it. */
+export const listingRevisions = pgTable(
+  'listing_revisions',
+  {
+    id: serial('id').primaryKey(),
+    productId: integer('product_id')
+      .references(() => products.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    before: jsonb('before').$type<Record<string, unknown>>().notNull(),
+    after: jsonb('after').$type<Record<string, unknown>>().notNull(),
+    source: text('source').default('assistant').notNull(), // model | rules | manual
+    scoreBefore: integer('score_before'),
+    scoreAfter: integer('score_after'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('listing_revisions_product_idx').on(table.productId, table.createdAt)],
 );

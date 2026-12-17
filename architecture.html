@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FashionVerse: architecture, features and use cases</title>
+<style>
+  :root {
+    --bg: #fbf9f6; --panel: #ffffff; --ink: #1c1a18; --muted: #6e6963; --line: #e7e2da; --soft: #f3efe9;
+    --accent: #6d28d9; --accent-soft: #f1ebfd; --green: #047857; --green-soft: #e7f6ef; --amber: #b45309; --amber-soft: #fdf3e3;
+    --blue: #0369a1; --blue-soft: #e6f2fa; --rose: #be123c; --rose-soft: #fdecef;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121214; --panel: #19191c; --ink: #ece9e4; --muted: #a29d96; --line: #2c2b2f; --soft: #222125;
+      --accent: #a78bfa; --accent-soft: #2a2140; --green: #34d399; --green-soft: #12291f; --amber: #fbbf24; --amber-soft: #2d2312;
+      --blue: #7dd3fc; --blue-soft: #10232f; --rose: #fb7185; --rose-soft: #2f151b;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); }
+  code { font-family: var(--mono); font-size: .86em; background: var(--soft); padding: .1em .35em; border-radius: 4px; }
+  .layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); max-width: 1280px; margin: 0 auto; }
+  nav { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 28px 18px; border-right: 1px solid var(--line); }
+  nav .brand { font-family: Georgia, "Times New Roman", serif; font-size: 22px; font-weight: 600; margin-bottom: 2px; }
+  nav .sub { color: var(--muted); font-size: 12px; margin-bottom: 20px; }
+  nav ol { list-style: none; padding: 0; margin: 0; counter-reset: s; }
+  nav li { counter-increment: s; }
+  nav li a { display: block; padding: 6px 10px; border-radius: 8px; color: var(--ink); text-decoration: none; font-size: 14px; }
+  nav li a::before { content: counter(s) ". "; color: var(--muted); }
+  nav li a:hover, nav li a.active { background: var(--accent-soft); color: var(--accent); }
+  main { padding: 40px 48px 80px; min-width: 0; }
+  header.hero { padding-bottom: 28px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+  header.hero h1 { font-family: Georgia, "Times New Roman", serif; font-size: 40px; line-height: 1.15; margin: 0 0 12px; font-weight: 600; }
+  header.hero p { font-size: 17px; color: var(--muted); max-width: 760px; margin: 0; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 24px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .stat b { display: block; font-size: 24px; line-height: 1.2; }
+  .stat span { color: var(--muted); font-size: 13px; }
+  section { padding-top: 36px; }
+  h2 { font-family: Georgia, "Times New Roman", serif; font-size: 28px; font-weight: 600; margin: 0 0 6px; }
+  h2 + .lead { color: var(--muted); margin: 0 0 20px; max-width: 760px; }
+  h3 { font-size: 17px; margin: 28px 0 10px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .card h4 { margin: 0 0 6px; font-size: 15px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  th { background: var(--soft); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  .table-wrap { overflow-x: auto; border-radius: 12px; }
+  .pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+  .p-web { background: var(--accent-soft); color: var(--accent); }
+  .p-fit { background: var(--green-soft); color: var(--green); }
+  .p-py { background: var(--blue-soft); color: var(--blue); }
+  .p-ai { background: var(--amber-soft); color: var(--amber); }
+  .p-data { background: var(--soft); color: var(--muted); }
+  .p-off { background: var(--rose-soft); color: var(--rose); }
+  .diagram { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; overflow-x: auto; }
+  .diagram svg { display: block; min-width: 860px; width: 100%; height: auto; }
+  .diagram svg text { fill: var(--ink); font-family: system-ui, sans-serif; }
+  .diagram .box { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
+  .diagram .zone { fill: var(--soft); stroke: none; }
+  .diagram .zl { font-size: 12px; fill: var(--muted); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+  .diagram .t { font-size: 14px; font-weight: 600; }
+  .diagram .s { font-size: 11.5px; fill: var(--muted); }
+  .diagram .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+  .diagram .dash { stroke-dasharray: 5 5; }
+  .diagram .k-web { stroke: var(--accent); }
+  .diagram .k-fit { stroke: var(--green); }
+  .diagram .k-py { stroke: var(--blue); }
+  .diagram .k-ai { stroke: var(--amber); }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .flow { counter-reset: f; list-style: none; padding: 0; margin: 0; }
+  .flow li { counter-increment: f; position: relative; padding: 0 0 12px 38px; }
+  .flow li::before { content: counter(f); position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 13px; display: grid; place-items: center; }
+  .flow li:not(:last-child)::after { content: ""; position: absolute; left: 12px; top: 28px; bottom: 2px; width: 2px; background: var(--line); }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 16px; position: sticky; top: 0; background: var(--bg); padding: 10px 0; z-index: 2; }
+  .toolbar input { flex: 1 1 260px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); font-size: 14px; }
+  .toolbar button { padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-size: 13px; cursor: pointer; }
+  .toolbar button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .features { display: grid; gap: 12px; }
+  .feature { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .feature header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 10px; margin-bottom: 8px; }
+  .feature h4 { margin: 0; font-size: 16px; }
+  .feature .cat { font-size: 12px; color: var(--muted); }
+  .feature dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 14px; }
+  .feature dt { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; padding-top: 2px; }
+  .feature dd { margin: 0; }
+  .feature .where { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .empty { display: none; color: var(--muted); padding: 20px; text-align: center; }
+  .note { border-left: 3px solid var(--amber); background: var(--amber-soft); padding: 12px 16px; border-radius: 0 10px 10px 0; font-size: 14px; }
+  pre { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font: 13px/1.55 var(--mono); }
+  footer { margin-top: 48px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 18px; }
+    nav ol { display: flex; flex-wrap: wrap; gap: 4px; }
+    main { padding: 24px 18px 60px; }
+    header.hero h1 { font-size: 30px; }
+    .feature dl { grid-template-columns: 1fr; gap: 2px; }
+    .feature dd { margin-bottom: 6px; }
+  }
+  @media print {
+    nav, .toolbar { display: none; }
+    .layout { display: block; }
+    .feature, .card { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav aria-label="Contents">
+    <div class="brand">FashionVerse</div>
+    <div class="sub">Architecture, features and use cases</div>
+    <ol>
+      <li><a href="#about">About the project</a></li>
+      <li><a href="#users">Who uses it</a></li>
+      <li><a href="#architecture">Architecture</a></li>
+      <li><a href="#services">Services</a></li>
+      <li><a href="#flows">How requests flow</a></li>
+      <li><a href="#data">Data and AI</a></li>
+      <li><a href="#features">Feature catalogue</a></li>
+      <li><a href="#usecases">Use cases</a></li>
+      <li><a href="#revenue">Revenue</a></li>
+      <li><a href="#security">Security</a></li>
+      <li><a href="#running">Running it</a></li>
+      <li><a href="#limits">Limitations</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <header class="hero" id="about">
+      <h1>FashionVerse</h1>
+      <p>An AI fashion platform that combines a social network, shopping, styling and a creator economy. People share looks, work out what to wear and which size to buy, and resell clothes they no longer wear. Creators earn from their influence. Brands reach buyers while they are deciding what to buy, and learn why their products get returned.</p>
+      <div class="stats">
+        <div class="stat"><b>12</b><span>feature areas</span></div>
+        <div class="stat"><b>14</b><span>Docker services</span></div>
+        <div class="stat"><b>3</b><span>applications (web, fit engine, Python API)</span></div>
+        <div class="stat"><b>0</b><span>paid cloud or AI APIs needed</span></div>
+      </div>
+    </header>
+
+    <section>
+      <h2>The problem it solves</h2>
+      <p class="lead">Fashion shopping online is split across apps, slow to research, and full of returns caused by wrong sizes.</p>
+      <div class="grid2">
+        <div class="card"><h4>Too much research before buying</h4><p>Shoppers scroll through whole catalogues. The <b>AI Shopping Assistant</b> turns "breathable office wear under ₹5,000, size M" into three explained picks.</p></div>
+        <div class="card"><h4>Wrong sizes and returns</h4><p><b>Fit &amp; Size Intelligence</b> predicts how each size fits each body area. <b>Verified fit feedback</b> shows brands which area is causing returns.</p></div>
+        <div class="card"><h4>"What do I wear?"</h4><p>The <b>Occasion Planner</b>, <b>AI Stylist</b>, <b>digital wardrobe</b> and <b>"Which one?" polls</b> help people decide using clothes they already own.</p></div>
+        <div class="card"><h4>Inspiration that can't be bought</h4><p><b>Shop the Look</b> turns any post into products you can buy, plus cheaper alternatives, and creators earn through affiliate links.</p></div>
+        <div class="card"><h4>Unused clothes</h4><p><b>Pre-loved</b> lets people sell or rent wardrobe items in one tap, with built-in chat.</p></div>
+        <div class="card"><h4>Brands guessing</h4><p>Design-test polls, campaigns, ads and the fit dashboard give brands data before and after they produce something.</p></div>
+      </div>
+    </section>
+
+    <section id="users">
+      <h2>Who uses it</h2>
+      <p class="lead">Eight roles share one platform. Each sees the parts relevant to them.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>User</th><th>What they come for</th><th>Main features</th></tr></thead>
+        <tbody>
+          <tr><td><b>Shopper</b></td><td>Outfit ideas, the right size, planning for occasions, buying and reselling</td><td>Feed, Shopping Assistant, Fit Intelligence, Occasion Planner, Wardrobe, Pre-loved</td></tr>
+          <tr><td><b>Creator</b></td><td>Growing an audience, brand deals, affiliate earnings</td><td>Posts, Stories, Shop the Look tags, Creator Hub, collaborations, payouts</td></tr>
+          <tr><td><b>Brand</b></td><td>Reaching buyers, testing designs, reducing returns</td><td>Brand portal, campaigns, ads, design-test polls, size charts, fit dashboard</td></tr>
+          <tr><td><b>Agency</b></td><td>Managing several creators or brands</td><td>Agency workspace</td></tr>
+          <tr><td><b>Stylist</b></td><td>Selling styling sessions</td><td>Services, availability, bookings</td></tr>
+          <tr><td><b>Moderator / support / admin</b></td><td>Safety, disputes, payouts, settings, ML models</td><td>Report queue, verifications, admin console, Fit models</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="architecture">
+      <h2>Architecture</h2>
+      <p class="lead">The browser talks to one web app. The web app owns the main database and calls two internal services: the fit engine for size predictions, and your own GPU model servers for AI. A separate, larger Python API runs alongside but is not yet connected to the interface.</p>
+      <div class="diagram" role="img" aria-label="Architecture diagram: browser to web app; web app to PostgreSQL, fit engine and GPU model servers; fit engine to Redis, fit worker and fit beat; nginx to the Python API with its workers, Redis, Qdrant and AI service.">
+        <svg viewBox="0 0 1000 600" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8b857d"/></marker>
+          </defs>
+          <!-- zones -->
+          <rect class="zone" x="10" y="10" width="980" height="78" rx="12"/>
+          <text class="zl" x="26" y="32">Users</text>
+          <rect class="zone" x="10" y="104" width="610" height="300" rx="12"/>
+          <text class="zl" x="26" y="126">Live app (used today)</text>
+          <rect class="zone" x="636" y="104" width="354" height="300" rx="12"/>
+          <text class="zl" x="652" y="126">Self-hosted AI (your GPU)</text>
+          <rect class="zone" x="10" y="420" width="980" height="170" rx="12"/>
+          <text class="zl" x="26" y="442">Python platform API (runs in Docker, not yet connected to the UI)</text>
+
+          <!-- users -->
+          <rect class="box" x="330" y="30" width="340" height="48" rx="10"/>
+          <text class="t" x="500" y="52" text-anchor="middle">Browser / phone</text>
+          <text class="s" x="500" y="69" text-anchor="middle">React 19 single-page app, light and dark</text>
+
+          <!-- web -->
+          <rect class="box k-web" x="190" y="140" width="250" height="70" rx="10" style="stroke:var(--accent)"/>
+          <text class="t" x="315" y="164" text-anchor="middle">web  :3000</text>
+          <text class="s" x="315" y="181" text-anchor="middle">Express API + React (Vite build)</text>
+          <text class="s" x="315" y="197" text-anchor="middle">auth, social, shop, AI, fit proxy</text>
+
+          <!-- postgres -->
+          <rect class="box" x="30" y="250" width="200" height="64" rx="10"/>
+          <text class="t" x="130" y="274" text-anchor="middle">PostgreSQL 16</text>
+          <text class="s" x="130" y="291" text-anchor="middle">fashionverse_web (Drizzle)</text>
+          <text class="s" x="130" y="306" text-anchor="middle">fashionverse (Python API)</text>
+
+          <!-- fit engine -->
+          <rect class="box" x="290" y="250" width="180" height="64" rx="10" style="stroke:var(--green)"/>
+          <text class="t" x="380" y="274" text-anchor="middle">fit-engine  :8200</text>
+          <text class="s" x="380" y="291" text-anchor="middle">FastAPI: rules + LightGBM</text>
+          <text class="s" x="380" y="306" text-anchor="middle">predict, insights, monitoring</text>
+
+          <rect class="box" x="490" y="250" width="115" height="64" rx="10"/>
+          <text class="t" x="547" y="274" text-anchor="middle">Redis</text>
+          <text class="s" x="547" y="291" text-anchor="middle">Celery broker</text>
+          <text class="s" x="547" y="306" text-anchor="middle">(DB 5 for fit jobs)</text>
+
+          <rect class="box" x="290" y="334" width="180" height="56" rx="10" style="stroke:var(--green)"/>
+          <text class="t" x="380" y="357" text-anchor="middle">fit-worker</text>
+          <text class="s" x="380" y="374" text-anchor="middle">trains models on the CPU</text>
+          <rect class="box" x="490" y="334" width="115" height="56" rx="10" style="stroke:var(--green)"/>
+          <text class="t" x="547" y="357" text-anchor="middle">fit-beat</text>
+          <text class="s" x="547" y="374" text-anchor="middle">retrain schedule</text>
+
+          <!-- AI -->
+          <rect class="box" x="660" y="140" width="310" height="64" rx="10" style="stroke:var(--amber)"/>
+          <text class="t" x="815" y="164" text-anchor="middle">Text model: gpt-oss-120b</text>
+          <text class="s" x="815" y="181" text-anchor="middle">OpenAI-compatible (vLLM / Ollama / llama.cpp)</text>
+          <text class="s" x="815" y="196" text-anchor="middle">stylist, assistant, occasions, tagging</text>
+          <rect class="box" x="660" y="220" width="310" height="64" rx="10" style="stroke:var(--amber)"/>
+          <text class="t" x="815" y="244" text-anchor="middle">Vision model: Qwen VL</text>
+          <text class="s" x="815" y="261" text-anchor="middle">garment photos, Shop the Look, outfit feedback</text>
+          <text class="s" x="815" y="276" text-anchor="middle">optional: text model is used if absent</text>
+          <rect class="box" x="660" y="300" width="310" height="88" rx="10" style="stroke-dasharray:5 5"/>
+          <text class="t" x="815" y="324" text-anchor="middle">Rule-based fallback (always on)</text>
+          <text class="s" x="815" y="342" text-anchor="middle">every AI feature still answers when</text>
+          <text class="s" x="815" y="357" text-anchor="middle">the GPU models are offline or slow</text>
+
+          <!-- Python platform -->
+          <rect class="box" x="30" y="460" width="140" height="56" rx="10"/>
+          <text class="t" x="100" y="484" text-anchor="middle">nginx  :8000</text>
+          <text class="s" x="100" y="500" text-anchor="middle">reverse proxy</text>
+          <rect class="box" x="200" y="460" width="200" height="56" rx="10" style="stroke:var(--blue)"/>
+          <text class="t" x="300" y="484" text-anchor="middle">api (FastAPI)</text>
+          <text class="s" x="300" y="500" text-anchor="middle">466 endpoints, ledger, Razorpay</text>
+          <rect class="box" x="430" y="460" width="160" height="56" rx="10" style="stroke:var(--blue)"/>
+          <text class="t" x="510" y="484" text-anchor="middle">worker + beat</text>
+          <text class="s" x="510" y="500" text-anchor="middle">Celery jobs</text>
+          <rect class="box" x="620" y="460" width="160" height="56" rx="10"/>
+          <text class="t" x="700" y="484" text-anchor="middle">Qdrant</text>
+          <text class="s" x="700" y="500" text-anchor="middle">vector search</text>
+          <rect class="box" x="810" y="460" width="160" height="56" rx="10" style="stroke-dasharray:5 5"/>
+          <text class="t" x="890" y="484" text-anchor="middle">ai_service</text>
+          <text class="s" x="890" y="500" text-anchor="middle">optional image models</text>
+          <text class="s" x="200" y="560">migrate (Alembic) runs before the API starts · web-db-push (Drizzle) runs before web and fit-engine start</text>
+
+          <!-- lines -->
+          <path class="ln" d="M 440 78 L 360 140" marker-end="url(#ar)" style="stroke:var(--accent)"/>
+          <path class="ln" d="M 230 210 L 150 250" marker-end="url(#ar)"/>
+          <path class="ln" d="M 350 210 L 375 250" marker-end="url(#ar)" style="stroke:var(--green)"/>
+          <text class="s" x="372" y="232">X-Fit-Token</text>
+          <path class="ln" d="M 440 165 L 660 168" marker-end="url(#ar)" style="stroke:var(--amber)"/>
+          <path class="ln" d="M 440 190 C 560 200, 580 250, 660 252" marker-end="url(#ar)" style="stroke:var(--amber)"/>
+          <path class="ln" d="M 290 290 L 230 286" marker-end="url(#ar)"/>
+          <path class="ln" d="M 470 282 L 490 282" marker-end="url(#ar)"/>
+          <path class="ln" d="M 547 314 L 547 334" marker-start="url(#ar)"/>
+          <path class="ln" d="M 520 316 L 440 334" marker-end="url(#ar)"/>
+          <path class="ln" d="M 170 488 L 200 488" marker-end="url(#ar)"/>
+          <path class="ln" d="M 400 488 L 430 488" marker-end="url(#ar)"/>
+          <path class="ln" d="M 260 460 L 150 314" marker-end="url(#ar)" style="stroke:var(--blue)"/>
+          <path class="ln dash" d="M 190 175 L 20 175 L 20 488 L 30 488" style="stroke:var(--rose)"/>
+          <text class="s" x="32" y="350" style="fill:var(--rose)">web → Python API:</text>
+          <text class="s" x="32" y="365" style="fill:var(--rose)">not connected yet</text>
+        </svg>
+      </div>
+      <div class="legend">
+        <span><span class="pill p-web">web app</span> what users use today</span>
+        <span><span class="pill p-fit">fit engine</span> size predictions and ML</span>
+        <span><span class="pill p-ai">AI</span> self-hosted models</span>
+        <span><span class="pill p-py">Python API</span> larger backend, runs separately</span>
+      </div>
+
+      <h3>The three applications</h3>
+      <div class="grid2">
+        <div class="card">
+          <h4><span class="pill p-web">Web app</span> repository root</h4>
+          <p>The app people use. React 19 + Vite + Tailwind v4 on the front; Express on the back (<code>server.ts</code>, run with <code>tsx</code>); Drizzle ORM over PostgreSQL. Email and password sign-in with signed 7-day sessions. 16 route files, one per area, each mounted under <code>/api/v1</code>. In production the same process serves the built interface from <code>dist/</code>.</p>
+        </div>
+        <div class="card">
+          <h4><span class="pill p-fit">Fit engine</span> <code>fit_engine/</code></h4>
+          <p>A Python FastAPI service only the web app can reach (shared token). It predicts tight / perfect / loose for each size and body area, first with measurement rules and later with a LightGBM (or XGBoost) model trained on verified fit outcomes. Training runs as Celery jobs in its own CPU-limited container. It shares the web app's database.</p>
+        </div>
+        <div class="card">
+          <h4><span class="pill p-py">Python platform API</span> <code>backend/</code></h4>
+          <p>A larger FastAPI backend with 466 endpoints: double-entry money ledger, Razorpay payments, invoices, click-fraud checks, leaderboards, presence, multi-tenancy, Celery jobs and Qdrant vector search. It has its own database and accounts and is <b>not yet connected</b> to the interface; it is the base for scaling later.</p>
+        </div>
+      </div>
+
+      <h3>Inside the web app</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Layer</th><th>Folder</th><th>What lives there</th></tr></thead>
+        <tbody>
+          <tr><td>Screens</td><td><code>src/components/</code></td><td>One component per screen: Feed, Stories, Messages, Discover (products), Shopping Assistant, Wardrobe, Occasion Planner, Pre-loved, Profile, AI Stylist, Community, Marketplace portals, Brand fit dashboard, Admin fit models</td></tr>
+          <tr><td>Browser helpers</td><td><code>src/lib/</code></td><td>Signed-in fetch, click-out tracking (<code>fv_ref</code>), measurement plausibility checks shared with the server</td></tr>
+          <tr><td>API routes</td><td><code>src/routes/</code></td><td>auth, sessions, social, fashion, marketplace, monetization, media, AI, shop-the-look, fit, fit-intel, occasions, polls, resale, assistant, admin</td></tr>
+          <tr><td>Business logic</td><td><code>src/services/</code></td><td>LLM client, AI features, sizing, fit-engine client, shopping assistant, occasions, shop-the-look, uploads, auth, ledger, seed data</td></tr>
+          <tr><td>Data</td><td><code>src/db/schema.ts</code></td><td>Every table, defined once with Drizzle and pushed to PostgreSQL on start-up</td></tr>
+          <tr><td>Middleware</td><td><code>src/middleware/</code></td><td>Session checks (required and optional), roles, rate limits</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="services">
+      <h2>Services in Docker</h2>
+      <p class="lead"><code>docker compose up -d --build</code> starts everything below. Only the web app (3000) and the API proxy (8000) are published; the rest talk on the internal network.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Service</th><th>Part</th><th>Role</th></tr></thead>
+        <tbody>
+          <tr><td><code>web</code></td><td><span class="pill p-web">web</span></td><td>Express API and React interface on port 3000</td></tr>
+          <tr><td><code>web-db-push</code></td><td><span class="pill p-web">web</span></td><td>Creates or updates the web app's tables, then exits</td></tr>
+          <tr><td><code>fit-engine</code></td><td><span class="pill p-fit">fit</span></td><td>Size predictions, brand insights, model management (internal port 8200, 1 GB memory limit)</td></tr>
+          <tr><td><code>fit-worker</code></td><td><span class="pill p-fit">fit</span></td><td>Celery worker that trains fit models, one job at a time (4 CPUs and 2 GB by default)</td></tr>
+          <tr><td><code>fit-beat</code></td><td><span class="pill p-fit">fit</span></td><td>Checks on a schedule whether enough new feedback exists to retrain</td></tr>
+          <tr><td><code>postgres</code></td><td><span class="pill p-data">data</span></td><td>PostgreSQL 16 holding both databases</td></tr>
+          <tr><td><code>redis</code></td><td><span class="pill p-data">data</span></td><td>Message broker and cache for both Python services</td></tr>
+          <tr><td><code>qdrant</code></td><td><span class="pill p-data">data</span></td><td>Vector database for visual and semantic search (Python API)</td></tr>
+          <tr><td><code>nginx</code></td><td><span class="pill p-py">python</span></td><td>Reverse proxy in front of the Python API on port 8000</td></tr>
+          <tr><td><code>api</code></td><td><span class="pill p-py">python</span></td><td>The Python platform API</td></tr>
+          <tr><td><code>migrate</code></td><td><span class="pill p-py">python</span></td><td>Runs Alembic migrations before the API starts</td></tr>
+          <tr><td><code>worker</code>, <code>beat</code></td><td><span class="pill p-py">python</span></td><td>Background jobs (notifications, AI, scheduled tasks) for the Python API</td></tr>
+          <tr><td><code>ai_service</code></td><td><span class="pill p-ai">AI</span></td><td>Optional image models (garment detection, background removal, try-on), started with <code>--profile ai</code></td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="flows">
+      <h2>How requests flow</h2>
+      <p class="lead">Five journeys that show how the parts work together.</p>
+      <div class="grid2">
+        <div class="card">
+          <h4>1. "Which size should I buy?"</h4>
+          <ol class="flow">
+            <li>The product window asks the web app for <code>/products/:id/fit-prediction</code>.</li>
+            <li>The web app adds the signed-in user's id and calls the fit engine with the shared token.</li>
+            <li>The fit engine reads the body profile, the brand's size chart and fabric spec from PostgreSQL.</li>
+            <li>It scores every size and body area with the active ML model, or with the measurement rules if no model is active.</li>
+            <li>It flags unrealistic measurements, logs the prediction for monitoring, and returns the best size, confidence and explanation.</li>
+            <li>If the engine is down, the web app's own Fit Score calculation is shown instead.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h4>2. Verified purchase and the learning loop</h4>
+          <ol class="flow">
+            <li>A signed-in shopper clicks "Shop at Merchant". The link carries a reference code (<code>fv_ref</code>) and a purchase intent is recorded.</li>
+            <li>The brand reports orders and returns by reference code (one at a time or by CSV).</li>
+            <li>The shopper's "How did it fit?" feedback becomes a <b>verified purchase</b>.</li>
+            <li>Verified outcomes become training data; <code>fit-beat</code> checks whether enough has arrived.</li>
+            <li><code>fit-worker</code> trains a new model, compares it with the rules engine and the current model, and saves a new version.</li>
+            <li>An admin activates the version; predictions switch to it without a restart.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h4>3. AI Shopping Assistant</h4>
+          <ol class="flow">
+            <li>The shopper types a need in plain words.</li>
+            <li>Rules extract budget (₹5k, 1 lakh…), sizes, colours, occasion, category and gender; the text model refines this when available.</li>
+            <li>Hard filters (stock, budget, size, category) narrow the catalogue; if nothing is left they are relaxed step by step and the shopper is told.</li>
+            <li>The remaining products are scored and the top three explained (what matches, any trade-off).</li>
+            <li>The assistant asks one follow-up question to narrow further. The conversation state stays in the browser session.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h4>4. AI Listing Assistant</h4>
+          <ol class="flow">
+            <li>The brand uploads a product (photo, price, rough details) or opens an existing one.</li>
+            <li>The audit scores it 0–100 and lists problems: missing attributes, weak copy, wrong category, size chart errors.</li>
+            <li>The model writes improvements (reading the photo if a vision model is set up); the answer is checked against the seller's facts and discarded if it describes another product or fabric. Rules fill any gaps.</li>
+            <li>The seller ticks and edits each field and sees the score change live.</li>
+            <li>Publishing saves the product, records a revision for undo, and passes fabric and fit to the fit engine. Tags and attributes reach search and the Shopping Assistant.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h4>5. Any AI feature</h4>
+          <ol class="flow">
+            <li>The web app checks the user's AI credits and the rate limit.</li>
+            <li>It sends a JSON-schema prompt to your OpenAI-compatible model server (gpt-oss-120b for text, Qwen VL for photos).</li>
+            <li>The answer is parsed and validated; invented product ids or bad fields are dropped.</li>
+            <li>On timeout or error, the rule-based version of the feature answers instead, so the app never stops working.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="data">
+      <h2>Data and AI</h2>
+      <h3>Main data groups (PostgreSQL, 77 tables in the web database)</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Group</th><th>Tables (examples)</th></tr></thead>
+        <tbody>
+          <tr><td>Accounts</td><td>users, user_credentials, user_sessions, verification_requests, notification_preferences</td></tr>
+          <tr><td>Social</td><td>posts, post_comments, post_likes, stories, story_views, follows, conversations, messages, notifications, style_polls, communities, fashion_battles, fashion_challenges</td></tr>
+          <tr><td>Commerce</td><td>brands, products, product_reviews, affiliate_links, affiliate_events, post_looks (Shop the Look), wishlists</td></tr>
+          <tr><td>Wardrobe and styling</td><td>wardrobe_items, outfits, outfit_calendar, occasion_plans, stylists, styling_services, bookings</td></tr>
+          <tr><td>Pre-loved</td><td>resale_listings, resale_requests</td></tr>
+          <tr><td>Listing Assistant</td><td>products.tags, products.attributes, listing_revisions (published changes, for undo)</td></tr>
+          <tr><td>Fit and sizing</td><td>fit_profiles, product_size_charts, product_fit_specs, fit_purchases, fit_feedback, fit_predictions, fit_model_versions, fit_training_runs</td></tr>
+          <tr><td>Creator economy and money</td><td>creator_profiles, campaigns, campaign_invitations, collaborations, disputes, ledger_accounts, ledger_entries, payout_requests</td></tr>
+          <tr><td>Plans and ads</td><td>subscription_plans, subscriptions, coupons, ai_credits, ai_requests, ad_campaigns</td></tr>
+          <tr><td>Trust and admin</td><td>reports, support_tickets, platform_settings, audit_logs</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>The fit engine's ML pipeline</h3>
+      <div class="grid2">
+        <div class="card"><h4>Data</h4><p>Verified fit feedback joined with the body profile at the time, the size chart and the fabric spec. Rows are cleaned (impossible measurements removed) and capped at 200,000.</p></div>
+        <div class="card"><h4>Features</h4><p>Room per body area (garment minus body), fit preference, fabric stretch, cut, garment type and chart type, encoded as numbers (float32 to save memory).</p></div>
+        <div class="card"><h4>Training</h4><p>Stratified train/test split, multiclass tight / perfect / loose. LightGBM by default (XGBoost optional), CPU only, 4 threads by default.</p></div>
+        <div class="card"><h4>Evaluation and release</h4><p>Accuracy, precision, recall, F1 and a confusion matrix, compared with the rules engine. Each model is saved as a numbered version; only one is active at a time.</p></div>
+        <div class="card"><h4>Monitoring</h4><p>Every prediction is logged. Real accuracy is measured against later feedback, and drift in shoppers' measurements is tracked.</p></div>
+        <div class="card"><h4>Safety net</h4><p>Training needs at least 300 verified outcomes. Until then, or if a model fails to load, the measurement rules answer.</p></div>
+      </div>
+
+      <h3>Self-hosted AI</h3>
+      <p>All AI runs on your own GPU through any OpenAI-compatible server (vLLM, Ollama, llama.cpp). Configure it with <code>LLM_TEXT_BASE_URL</code> / <code>LLM_TEXT_MODEL</code> (gpt-oss-120b) and <code>LLM_VISION_BASE_URL</code> / <code>LLM_VISION_MODEL</code> (Qwen VL). No Gemini, OpenAI or other paid API is used, and every AI feature has a rule-based fallback.</p>
+    </section>
+
+    <section id="features">
+      <h2>Feature catalogue</h2>
+      <p class="lead">Every feature, what it does, why it is useful and where it lives in the code. Search or filter by area.</p>
+      <div class="toolbar" role="search">
+        <input id="q" type="search" placeholder="Search features, e.g. size, resale, creator…" aria-label="Search features">
+        <div id="filters" role="group" aria-label="Filter by area"></div>
+      </div>
+      <div class="features" id="featureList"></div>
+      <p class="empty" id="empty">No features match your search.</p>
+    </section>
+
+    <section id="usecases">
+      <h2>Use cases</h2>
+      <p class="lead">How real people would use the platform from start to finish.</p>
+      <div class="grid2">
+        <div class="card">
+          <h4>Ananya, a shopper in Mumbai</h4>
+          <ol class="flow">
+            <li>Signs up, picks Streetwear and Minimalist, and photographs her clothes; the AI tags each one.</li>
+            <li>Plans a sangeet in the Occasion Planner with a ₹8,000 budget and gets looks built mostly from her own wardrobe.</li>
+            <li>Can't choose between two outfits, so posts a "Which one?" poll. Friends pick the emerald one.</li>
+            <li>Before buying a jacket, Fit Intelligence says "Size S, perfect fit; shoulders regular, chest +10 cm".</li>
+            <li>Buys through Shop at Merchant, then confirms "fitted perfectly" as a verified purchase.</li>
+            <li>Rents out her old lehenga at ₹600/day through Pre-loved.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h4>Kavya, a creator in Jaipur</h4>
+          <ol class="flow">
+            <li>Posts a look and tags the products; followers use Shop the Look through her affiliate links.</li>
+            <li>Receives a campaign invitation, counters her rate, signs and delivers.</li>
+            <li>Earnings move from held to available; she requests a payout.</li>
+            <li>Checks analytics to see which looks drove the most clicks.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h4>Kora Atelier, a brand in Bengaluru</h4>
+          <ol class="flow">
+            <li>Adds products, size charts (body or garment measurements) and fabric stretch.</li>
+            <li>Tests sand against olive with a design-test poll before producing.</li>
+            <li>Imports orders and returns as CSV; the fit dashboard shows "runs small at the shoulder: add 2 cm".</li>
+            <li>Runs a campaign with creators and promotes the best post with an ad.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h4>The FashionVerse team</h4>
+          <ol class="flow">
+            <li>Moderators clear the report queue and suspend rule-breakers.</li>
+            <li>Admins approve verifications, settle disputes and process payouts.</li>
+            <li>Once enough verified fit data exists, an admin trains a fit model, compares it with the rules engine and activates it.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="revenue">
+      <h2>How the platform earns money</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Stream</th><th>How it works</th><th>Status</th></tr></thead>
+        <tbody>
+          <tr><td>Subscriptions</td><td>Free Explorer, Style Insider, Creator Atelier Pro, Brand Starter and Brand Growth plans (Razorpay)</td><td>Built</td></tr>
+          <tr><td>AI credits</td><td>25 to 1,500 credits a month by plan, plus top-ups</td><td>Built</td></tr>
+          <tr><td>Advertising</td><td>Brands promote posts and products with a budget</td><td>Built</td></tr>
+          <tr><td>Affiliate commission</td><td>Commission on sales from creator links and Shop the Look</td><td>Clicks and conversions tracked</td></tr>
+          <tr><td>Collaboration commission</td><td>Platform share of creator–brand deals through the ledger</td><td>Built (Python API)</td></tr>
+          <tr><td>Resale and rental fees</td><td>10% of sales, 15% of rentals</td><td>Recorded; online collection not built</td></tr>
+          <tr><td>Stylist bookings</td><td>A share of each booking</td><td>Built</td></tr>
+          <tr><td>Brand insights</td><td>Design-test polls, fit dashboard and analytics as paid brand features</td><td>Built; paid tier not yet</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="security">
+      <h2>Security and privacy</h2>
+      <div class="grid2">
+        <div class="card"><h4>Sign-in</h4><p>Self-hosted email and password, hashed passwords, signed 7-day sessions that can be revoked ("sign out everywhere"), and an account lock after repeated wrong passwords.</p></div>
+        <div class="card"><h4>Roles</h4><p>Eight roles with a permission matrix. Brand data, the fit dashboard and model management are limited to the owning brand or to admins.</p></div>
+        <div class="card"><h4>Internal services</h4><p>The fit engine is not published outside Docker and requires a shared token. Secrets stay on the server and are never sent to the browser.</p></div>
+        <div class="card"><h4>Uploads</h4><p>The real file type is checked; only JPEG, PNG, WebP or GIF up to 7 MB are accepted.</p></div>
+        <div class="card"><h4>Rate limits</h4><p>Limits on writes, AI requests, the shopping assistant and sign-in attempts.</p></div>
+        <div class="card"><h4>Private body data</h4><p>Fit profiles are visible only to their owner. Brands see aggregated fit results, not individual measurements.</p></div>
+      </div>
+    </section>
+
+    <section id="running">
+      <h2>Running it</h2>
+      <pre>cp .env.example .env                    # web app: GPU model URLs, fit engine token
+cp backend/.env.example backend/.env    # Python API: secrets, payments
+docker compose up -d --build            # web on http://localhost:3000, API on :8000
+docker compose --profile ai up -d       # optional image models</pre>
+      <p>Tables are created automatically on start-up. After changing the code, rebuild the affected services, for example <code>docker compose up -d --build web-db-push web fit-engine fit-worker fit-beat</code>. Fit engine settings (<code>FIT_TRAIN_THREADS</code>, <code>FIT_PREDICT_THREADS</code>, <code>FIT_WORKER_CPUS</code>…) are listed in <code>fit_engine/README.md</code>; the engine's API contract is in <code>fit_engine/API.md</code>.</p>
+    </section>
+
+    <section id="limits">
+      <h2>Current limitations</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Area</th><th>Limitation</th></tr></thead>
+        <tbody>
+          <tr><td>Demo catalogue</td><td>29 demo products from one demo brand reuse 5 photos, so some images don't match the product.</td></tr>
+          <tr><td>Fit models</td><td>The ML model needs at least 300 verified fit outcomes; until then predictions are measurement-based.</td></tr>
+          <tr><td>Fit areas</td><td>The standard chart covers chest, waist and hips only; shoulders, sleeves and inseam need the brand's own chart. Footwear and accessories are not size-predicted.</td></tr>
+          <tr><td>Verified purchases</td><td>Depend on brands reporting orders, because checkout happens on the brand's store.</td></tr>
+          <tr><td>Shopping Assistant</td><td>Products have no gender field, so menswear and womenswear are inferred from descriptions.</td></tr>
+          <tr><td>Payments</td><td>Resale and rental are settled between buyer and seller; the platform fee is recorded but not charged online.</td></tr>
+          <tr><td>Missing screens</td><td>Size chart upload and listing edits are API only. Password reset by email needs mail server settings.</td></tr>
+          <tr><td>Python API</td><td>Runs in Docker but is not yet connected to the interface.</td></tr>
+          <tr><td>Festivals</td><td>Lunar festival dates show only the month and need a yearly update.</td></tr>
+        </tbody>
+      </table></div>
+      <footer>FashionVerse architecture overview. Detailed feature list: <code>FEATURES.md</code>. Python API design: <code>backend/docs/ARCHITECTURE.md</code>. Fit engine: <code>fit_engine/README.md</code>.</footer>
+    </section>
+  </main>
+</div>
+
+<script>
+  // Feature catalogue data: name, area, what it does, why it is useful (use), who uses it, where it lives.
+  const FEATURES = [
+    ['Email and password sign-in', 'Accounts', 'Sign up and log in without an outside service. 7-day sessions, sign out everywhere, password change, lock after repeated wrong passwords.', 'People can join without a Google or Firebase account, and the platform owns its user data.', 'Everyone', 'authRoutes.ts, sessionRoutes.ts, authService.ts, AuthModal.tsx'],
+    ['Style onboarding', 'Accounts', 'New users pick interests, categories, colours, brands and account type.', 'Personalises the feed and recommendations from the first visit.', 'Everyone', 'OnboardingModal.tsx'],
+    ['Profiles', 'Accounts', 'Instagram-style profile with a + to change the picture, bio, posts grid, wardrobe, saved items, followers.', 'A home for a person\'s style and, for creators, a portfolio.', 'Everyone', 'UserProfileView.tsx, socialRoutes.ts'],
+    ['Badges, points and verification', 'Accounts', 'Style points, streaks and badges; creators, brands and stylists apply for a verified badge.', 'Rewards activity and builds trust in sellers and creators.', 'Everyone, admins', 'socialRoutes.ts, adminRoutes.ts'],
+    ['Privacy controls', 'Accounts', 'Private accounts, block, mute, notification preferences, deactivate and delete.', 'Lets people control who sees them and what they hear about.', 'Everyone', 'AccountModal.tsx, socialRoutes.ts'],
+
+    ['Home feed', 'Social', 'For you, Following, Trending and Latest tabs with style category filters.', 'The main place to discover looks and people.', 'Everyone', 'FeedView.tsx, socialRoutes.ts'],
+    ['Posts and interactions', 'Social', 'Photo carousels and video, captions, hashtags, tagged products; like, react, comment, save, share, repost; drafts and scheduling.', 'Creators publish; everyone engages and saves ideas.', 'Everyone', 'FeedView.tsx, socialRoutes.ts, mediaRoutes.ts'],
+    ['Stories', 'Social', '24-hour photo stories with a full-screen viewer, seen rings and a viewer list.', 'Quick, casual sharing that brings people back daily.', 'Everyone', 'Stories.tsx, mediaRoutes.ts'],
+    ['"Which one?" polls', 'Social', 'Post two outfits or products and followers vote; results show after voting. Brands get a design-test badge.', 'Helps shoppers decide and lets brands test designs before producing them.', 'Shoppers, brands', 'StylePolls.tsx, pollRoutes.ts'],
+    ['Direct messages', 'Social', 'Inbox with unread counts, one-to-one chats, sharing posts and products. Respects blocks.', 'Private conversations, deal talk and sharing finds with friends.', 'Everyone', 'MessagesView.tsx, socialRoutes.ts'],
+    ['Notifications, search and reporting', 'Social', 'Activity notifications; search people, posts, hashtags and products; report content to moderators.', 'Keeps people informed, helps them find things and keeps the space safe.', 'Everyone', 'socialRoutes.ts'],
+
+    ['AI Shopping Assistant', 'Shopping', 'Describe a need in plain words; it filters the catalogue by budget, size, occasion, colour and gender, shows 3 explained picks and asks one narrowing question at a time.', 'Cuts the time spent researching what to buy (82% of surveyed shoppers want AI for this).', 'Shoppers', 'ShoppingAssistantView.tsx, assistantRoutes.ts, shoppingAssistantService.ts'],
+    ['Product catalogue and product page', 'Shopping', 'Brand products with price, discount, colours, sizes and stock; product page with reviews, similar pieces, comparison and Shop at Merchant.', 'Turns inspiration into a purchase on the brand\'s store.', 'Shoppers, brands', 'DiscoverView.tsx, fashionRoutes.ts'],
+    ['Reviews', 'Shopping', 'Star rating, size bought and "how did it fit?"; one review per person.', 'Honest signals for other buyers and input to Fit Score.', 'Shoppers', 'DiscoverView.tsx, fashionRoutes.ts'],
+    ['Shop the Look', 'Shopping', 'Each garment in a post becomes a numbered dot matched to buyable products, plus cheaper alternatives.', 'Makes every post shoppable and earns creators affiliate commission.', 'Shoppers, creators', 'ShopTheLook.tsx, shopLookRoutes.ts, shopLookService.ts'],
+    ['Wishlist, visual search and affiliate links', 'Shopping', 'Save products; search by photo or description; tracked creator links.', 'Saves decisions for later and credits creators for sales.', 'Shoppers, creators', 'DiscoverView.tsx, aiRoutes.ts, marketplaceRoutes.ts'],
+
+    ['Fit & Size Intelligence', 'Fit and sizing', 'Best size with confidence, every size marked tight / perfect / loose, and fit per body area (chest, waist, hips, shoulders, sleeve, inseam) with an explanation. Flags unrealistic measurements.', 'Fewer wrong-size orders and returns; shoppers buy with confidence.', 'Shoppers', 'FitIntelligencePanel.tsx, fitIntelRoutes.ts, fit_engine/app/engine/'],
+    ['Fit profile', 'Fit and sizing', 'Body measurements or usual sizes, plus slim / regular / relaxed preference. Impossible values are rejected and unusual ones questioned.', 'Measured once, used on every product.', 'Shoppers', 'FitScore.tsx (FitProfileDialog), fitRoutes.ts, lib/fitPlausibility.ts'],
+    ['Fit Score (fallback)', 'Fit and sizing', 'A simpler size suggestion from measurements, size charts and review votes, shown when the fit engine is unavailable.', 'Size advice keeps working even if the engine is down.', 'Shoppers', 'FitScore.tsx, fitService.ts'],
+    ['Verified fit feedback', 'Fit and sizing', '"Bought it? How did it fit?": size, overall and per-area fit, returned and why. Marked Verified purchase when the brand reports the order.', 'Trustworthy fit data for shoppers, brands and model training.', 'Shoppers, brands', 'FitIntelligencePanel.tsx, fitIntelRoutes.ts, lib/fitTracking.ts'],
+    ['Size charts and fit specs', 'Fit and sizing', 'Brands enter per-size body or garment measurements, fabric stretch, cut and fabric.', 'Makes predictions accurate for that brand\'s real sizing.', 'Brands', 'MarketplacePortalsView.tsx, fitIntelRoutes.ts'],
+    ['AI Listing Assistant', 'Creators and brands', 'Scores every listing 0–100 and finds missing attributes, weak titles and descriptions, wrong categories, colour, fabric and photo mismatches and inconsistent size charts. Writes a better title, description, tags and attributes (AI model with photo check, or rules). The seller approves each field, sees the score change live, publishes and can undo. New products can be drafted from a photo.', 'Sellers manage hundreds of listings quickly and consistently, and better listings are easier to find and return less.', 'Brands', 'ListingAssistant.tsx, listingRoutes.ts, listingAssistantService.ts, lib/listingQuality.ts'],
+    ['Fit & sizing dashboard', 'Fit and sizing', 'Orders, size-related return rate, perfect-fit rate; per product the problem body area, per-size breakdown and a suggested fix. CSV import of orders and returns.', 'Shows brands exactly why items are returned and what to change.', 'Brands', 'BrandFitDashboard.tsx, fit_engine/app/insights.py'],
+    ['Fit models (admin)', 'Fit and sizing', 'Training readiness, versions with accuracy, F1 and confusion matrix compared with rules, train now, activate or deactivate, monitoring and drift.', 'Controlled, measurable switch from rules to machine learning.', 'Admins', 'AdminFitModels.tsx, fit_engine/app/ml/'],
+
+    ['Digital wardrobe', 'Wardrobe and styling', 'Photograph and catalogue clothes; AI fills in category, colour and tags; tracks favourites and wear count.', 'Know what you own and get more use from it.', 'Shoppers', 'WardrobeView.tsx, fashionRoutes.ts'],
+    ['Outfit studio and style calendar', 'Wardrobe and styling', 'Combine pieces into outfit boards, publish them and schedule outfits on dates.', 'Plan the week and share combinations.', 'Shoppers, creators', 'WardrobeView.tsx'],
+    ['Occasion Planner', 'Wardrobe and styling', '22 occasions (haldi, sangeet, Diwali, office, date night…) with festival countdowns; 2–3 complete looks from your wardrobe first, then products within budget, with palette, accessories and etiquette.', 'Solves "what do I wear to this?" for Indian events and everyday occasions.', 'Shoppers', 'OccasionPlannerView.tsx, occasionRoutes.ts, occasionService.ts'],
+    ['AI Stylist', 'Wardrobe and styling', 'Chat with a stylist, generate outfits for a brief, get feedback on an outfit photo; also virtual try-on with the optional image service.', 'Personal styling advice on demand.', 'Shoppers', 'AiStylistView.tsx, aiRoutes.ts, aiService.ts'],
+    ['Recommendations', 'Wardrobe and styling', 'Personalised product and look suggestions from interests and activity.', 'Relevant discovery without searching.', 'Shoppers', 'aiRoutes.ts'],
+
+    ['Pre-loved: sell and rent', 'Pre-loved', 'List a wardrobe item in one tap for sale, rent (per day with deposit) or both, with condition, size, city and a price hint.', 'Earn from unused clothes and support circular fashion.', 'Shoppers', 'ListForResaleDialog.tsx, ResaleView.tsx, resaleRoutes.ts'],
+    ['Offers, rentals and chat', 'Pre-loved', 'Offers and rental date requests; accept, decline, complete; no overlapping rentals; each request opens a chat. 10% / 15% platform fee recorded.', 'Safe, organised deals between people.', 'Shoppers', 'ResaleView.tsx, resaleRoutes.ts'],
+
+    ['Communities, battles and challenges', 'Community', 'Public or approval-based groups with posts, votes and events; head-to-head style battles; themed challenges; leaderboards.', 'Belonging and friendly competition that keep people engaged.', 'Everyone', 'CommunityBattlesView.tsx, socialRoutes.ts'],
+
+    ['Creator Hub and analytics', 'Creators and brands', 'Earnings, collaborations, invitations, affiliate links and analytics (views, saves, clicks, conversions).', 'Creators see what earns and grow their business.', 'Creators', 'MarketplacePortalsView.tsx, marketplaceRoutes.ts'],
+    ['Campaigns and collaborations', 'Creators and brands', 'Brands publish campaigns or invite creators; negotiate, sign, deliver, approve; disputes and cancellation.', 'A complete, recorded workflow for brand deals.', 'Creators, brands', 'marketplaceRoutes.ts'],
+    ['Earnings and payouts', 'Creators and brands', 'Held then available earnings, payout requests processed by admins, all in a double-entry ledger.', 'Accurate, auditable money movement.', 'Creators, admins', 'ledgerService.ts, monetizationRoutes.ts'],
+    ['Brand portal and ads', 'Creators and brands', 'Create a brand, manage products, run campaigns and sponsored posts with budgets, view and export analytics.', 'Brands reach buyers and measure results.', 'Brands', 'MarketplacePortalsView.tsx, marketplaceRoutes.ts, monetizationRoutes.ts'],
+    ['Agency workspace and stylists', 'Creators and brands', 'Agencies manage client lists; stylists publish services and availability and take bookings.', 'Supports professionals who work for others.', 'Agencies, stylists', 'marketplaceRoutes.ts'],
+
+    ['Subscriptions and AI credits', 'Platform', 'Five plans with 25 to 1,500 monthly AI credits, top-ups and coupons; Razorpay checkout confirmed by signed webhook.', 'Recurring revenue and fair use of GPU time.', 'Everyone', 'monetizationRoutes.ts'],
+    ['Moderation and admin console', 'Platform', 'Report queue, suspensions, disputes, verifications, support tickets, coupons, ads review, settings, announcements, audit log.', 'Keeps the platform safe and running.', 'Moderators, support, admins', 'adminRoutes.ts'],
+    ['Self-hosted AI with fallback', 'Platform', 'gpt-oss-120b for text and Qwen VL for photos on your own GPU; every AI feature has a rule-based fallback.', 'No paid AI API, data stays on your servers, and the app keeps working if models are offline.', 'Everyone', 'llmClient.ts, aiService.ts'],
+    ['Docker deployment', 'Platform', 'One command starts the web app, fit engine and workers, Python API, PostgreSQL, Redis and Qdrant, with automatic table setup.', 'Easy to run on any server.', 'Developers', 'docker-compose.yml'],
+  ];
+  const AREA_PILL = { 'Fit and sizing': 'p-fit', 'Platform': 'p-data', 'Creators and brands': 'p-py', 'Wardrobe and styling': 'p-ai' };
+  const list = document.getElementById('featureList');
+  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  list.innerHTML = FEATURES.map(([name, area, what, use, who, where]) => `
+    <article class="feature" data-area="${esc(area)}" data-text="${esc((name + ' ' + area + ' ' + what + ' ' + use + ' ' + who).toLowerCase())}">
+      <header><h4>${esc(name)}</h4><span class="pill ${AREA_PILL[area] || 'p-web'}">${esc(area)}</span></header>
+      <dl>
+        <dt>What it does</dt><dd>${esc(what)}</dd>
+        <dt>Why it's useful</dt><dd>${esc(use)}</dd>
+        <dt>Used by</dt><dd>${esc(who)}</dd>
+        <dt>Code</dt><dd class="where">${esc(where)}</dd>
+      </dl>
+    </article>`).join('');
+
+  const areas = ['All', ...new Set(FEATURES.map((f) => f[1]))];
+  const filters = document.getElementById('filters');
+  let area = 'All';
+  filters.innerHTML = areas.map((a) => `<button type="button" aria-pressed="${a === 'All'}" data-a="${esc(a)}">${esc(a)}</button>`).join(' ');
+  const q = document.getElementById('q');
+  const apply = () => {
+    const term = q.value.trim().toLowerCase();
+    let shown = 0;
+    for (const el of list.children) {
+      const ok = (area === 'All' || el.dataset.area === area) && (!term || el.dataset.text.includes(term));
+      el.style.display = ok ? '' : 'none';
+      if (ok) shown++;
+    }
+    document.getElementById('empty').style.display = shown ? 'none' : 'block';
+  };
+  filters.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    area = b.dataset.a;
+    for (const x of filters.children) x.setAttribute('aria-pressed', String(x === b));
+    apply();
+  });
+  q.addEventListener('input', apply);
+
+  // Highlight the current section in the sidebar.
+  const links = [...document.querySelectorAll('nav a')];
+  const obs = new IntersectionObserver((entries) => {
+    for (const en of entries) if (en.isIntersecting) {
+      links.forEach((l) => l.classList.toggle('active', l.getAttribute('href') === '#' + en.target.id));
+    }
+  }, { rootMargin: '-20% 0px -70% 0px' });
+  document.querySelectorAll('main [id]').forEach((s) => s.id !== 'q' && s.id !== 'featureList' && s.id !== 'filters' && s.id !== 'empty' && obs.observe(s));
+</script>
+</body>
+</html>

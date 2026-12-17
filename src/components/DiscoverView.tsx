@@ -24,7 +24,7 @@ import type {
 } from '../types/fashionverse.ts';
 import { MediaImage } from './MediaImage.tsx';
 import { FitScoreCard } from './FitScore.tsx';
-import { FitIntelligencePanel } from './FitIntelligencePanel.tsx';
+import { FitIntelligencePanel, type FitPanelStatus } from './FitIntelligencePanel.tsx';
 import { openMerchantStore } from '../lib/fitTracking.ts';
 
 interface DiscoverViewProps {
@@ -115,6 +115,7 @@ export function DiscoverView({
   const [reviewFit, setReviewFit] = useState<'' | ReviewFitFeedback>('');
   const [reviewSize, setReviewSize] = useState('');
   const [fitRefreshKey, setFitRefreshKey] = useState(0);
+  const [fitPanelStatus, setFitPanelStatus] = useState<FitPanelStatus>('loading');
   const detailScrollRef = useRef<HTMLDivElement>(null);
 
   // Visual Search state
@@ -1118,7 +1119,7 @@ export function DiscoverView({
           <div
             ref={detailScrollRef}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-6 space-y-5 max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-3xl bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-6 space-y-5 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -1146,8 +1147,8 @@ export function DiscoverView({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              <div className="aspect-[4/3] rounded-md overflow-hidden bg-[#EFEAE2] dark:bg-zinc-900">
+            <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] gap-6">
+              <div className="aspect-[4/3] sm:aspect-[3/4] rounded-md overflow-hidden bg-[#EFEAE2] dark:bg-zinc-900 sm:sticky sm:top-0 self-start">
                 <MediaImage
                   src={detailProduct.imageUrl}
                   alt={detailProduct.name}
@@ -1167,29 +1168,51 @@ export function DiscoverView({
                     </>
                   )}
                 </p>
+                {detailProduct.attributes && Object.keys(detailProduct.attributes).length > 0 && (
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[#6E6963] dark:text-zinc-400" data-testid="product-attributes">
+                    {(['fabric', 'fit', 'pattern', 'occasion', 'neckline', 'sleeve', 'length', 'care'] as const)
+                      .filter((k) => detailProduct.attributes?.[k] && String(detailProduct.attributes[k]).length > 0)
+                      .map((k) => {
+                        const v = detailProduct.attributes![k];
+                        return (
+                          <div key={k} className="flex gap-1 min-w-0">
+                            <dt className="capitalize shrink-0">{k}:</dt>
+                            <dd className="text-[#141312] dark:text-zinc-200 capitalize truncate" title={Array.isArray(v) ? v.join(', ') : v}>
+                              {Array.isArray(v) ? v.join(', ') : v}
+                            </dd>
+                          </div>
+                        );
+                      })}
+                  </dl>
+                )}
                 {detailProduct.colors && detailProduct.colors.length > 0 && (
                   <p className="text-[#6E6963] dark:text-zinc-400">
                     Colors: {detailProduct.colors.join(', ')}
                   </p>
                 )}
-                {detailProduct.sizes && detailProduct.sizes.length > 0 && (
+                {detailProduct.sizes && detailProduct.sizes.length > 0 && fitPanelStatus !== 'ready' && (
                   <p className="text-[#6E6963] dark:text-zinc-400">
                     Sizes: {detailProduct.sizes.join(', ')}
                   </p>
                 )}
-                <FitScoreCard
-                  productId={detailProduct.id}
-                  currentUser={currentUser}
-                  onRequireSignIn={onRequireSignIn}
-                  refreshKey={fitRefreshKey}
-                  onProfileSaved={() => setFitRefreshKey((n) => n + 1)}
-                />
+                {/* One size widget: the body-area panel when the fit engine has a prediction, else the Fit Score card. */}
+                {fitPanelStatus === 'fallback' && (
+                  <FitScoreCard
+                    productId={detailProduct.id}
+                    currentUser={currentUser}
+                    onRequireSignIn={onRequireSignIn}
+                    refreshKey={fitRefreshKey}
+                    onProfileSaved={() => setFitRefreshKey((n) => n + 1)}
+                  />
+                )}
                 <FitIntelligencePanel
+                  key={detailProduct.id}
                   productId={detailProduct.id}
                   currentUser={currentUser}
                   onRequireSignIn={onRequireSignIn}
                   refreshKey={fitRefreshKey}
                   onProfileSaved={() => setFitRefreshKey((n) => n + 1)}
+                  onStatus={setFitPanelStatus}
                 />
                 {detailProduct.inStock === false && <p className="text-red-600 font-medium">Currently out of stock</p>}
                 <button

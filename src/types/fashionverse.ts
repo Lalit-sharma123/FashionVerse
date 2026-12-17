@@ -61,6 +61,8 @@ export interface Product {
   inStock: boolean;
   clicksCount: number;
   inWishlist?: boolean;
+  tags?: string[];
+  attributes?: Record<string, string | string[]>;
 }
 
 export interface FeedPost {

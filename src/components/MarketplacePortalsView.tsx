@@ -29,6 +29,7 @@ import type {
 } from '../types/fashionverse.ts';
 import { CommunityBattlesView } from './CommunityBattlesView.tsx';
 import { BrandFitDashboard } from './BrandFitDashboard.tsx';
+import { ListingAssistant } from './ListingAssistant.tsx';
 import { AdminFitModels } from './AdminFitModels.tsx';
 
 interface MarketplacePortalsViewProps {
@@ -2081,7 +2082,8 @@ export function MarketplacePortalsView({
             const fitBrands = brandsList.filter((b) => b.ownerUserId === currentUser?.id || currentUser?.role === 'admin');
             if (!currentUser || fitBrands.length === 0) return null;
             return (
-              <div className="lg:col-span-12">
+              <div className="lg:col-span-12 space-y-8">
+                <ListingAssistant brands={fitBrands} onCatalogChanged={() => void loadAll()} />
                 <BrandFitDashboard brands={fitBrands} products={catalogProducts} />
               </div>
             );

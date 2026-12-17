@@ -305,7 +305,7 @@ const PROJECT_ASSETS = path.resolve('src/assets/images');
 const IMAGE_TYPES: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif' };
 
 /** Read a cover image from local storage only (uploads or seed assets). Never fetches URLs. */
-async function readCoverImage(url: string): Promise<{ base64: string; mimeType: string } | null> {
+export async function readCoverImage(url: string): Promise<{ base64: string; mimeType: string } | null> {
   let base: string;
   let rel: string;
   if (url.startsWith('/uploads/')) {
