@@ -28,14 +28,29 @@ interface ModelConfig {
 
 const env = (name: string) => (process.env[name] ?? '').trim();
 
+/** Accepts a server root, a /v1 base or a full .../chat/completions URL and returns the /v1-style base. */
+export function normalizeBaseUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '').replace(/\/+$/, '');
+}
+
+/**
+ * Reads the model settings. Two spellings are supported:
+ *   text:   LLM_TEXT_BASE_URL + LLM_TEXT_MODEL      or  OLLAMA_URL + MODEL
+ *   vision: LLM_VISION_BASE_URL + LLM_VISION_MODEL  or  VISION_API_BASE + VISION_MODEL
+ * OLLAMA_URL may be the full /v1/chat/completions URL; the suffix is stripped.
+ */
 function modelConfig(role: Role): ModelConfig | null {
   const prefix = role === 'text' ? 'LLM_TEXT' : 'LLM_VISION';
-  const baseUrl = env(`${prefix}_BASE_URL`) || env('LLM_BASE_URL');
-  const model = env(`${prefix}_MODEL`);
+  const rawBase =
+    role === 'text'
+      ? env(`${prefix}_BASE_URL`) || env('OLLAMA_URL') || env('LLM_BASE_URL')
+      : env(`${prefix}_BASE_URL`) || env('VISION_API_BASE') || env('LLM_BASE_URL');
+  const model = role === 'text' ? env(`${prefix}_MODEL`) || env('MODEL') : env(`${prefix}_MODEL`) || env('VISION_MODEL');
+  const baseUrl = normalizeBaseUrl(rawBase);
   if (!baseUrl || !model) return null;
   return {
-    baseUrl: baseUrl.replace(/\/+$/, ''),
-    apiKey: env(`${prefix}_API_KEY`) || env('LLM_API_KEY'),
+    baseUrl,
+    apiKey: env(`${prefix}_API_KEY`) || (role === 'vision' ? env('VISION_API_KEY') : '') || env('LLM_API_KEY'),
     model,
   };
 }

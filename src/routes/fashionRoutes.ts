@@ -1,4 +1,12 @@
 import { Router } from 'express';
+import { isUploadUrl } from '../services/uploadService.ts';
+
+/** Wardrobe photos must be the user's own upload or one of the bundled sample images. */
+function safeWardrobeImage(url: unknown): string {
+  if (isUploadUrl(url)) return url;
+  if (typeof url === 'string' && /^\/src\/assets\/images\/[\w.-]+\.(jpe?g|png|webp)$/.test(url)) return url;
+  return '';
+}
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
@@ -70,7 +78,7 @@ fashionRouter.post('/wardrobe/items', requireAuth, async (req: AuthRequest, res)
         color: String(color || 'Neutral').slice(0, 40),
         size: String(size || 'M').slice(0, 20),
         priceInr: Number(priceInr || 0),
-        imageUrl: String(imageUrl || ''),
+        imageUrl: safeWardrobeImage(imageUrl),
         tags: Array.isArray(tags) ? tags.slice(0, 8) : [],
         purchaseDate: String(purchaseDate || '').slice(0, 30),
         collectionName: String(collectionName || 'Main Closet').slice(0, 60),
@@ -99,6 +107,7 @@ fashionRouter.patch('/wardrobe/items/:id', requireAuth, async (req: AuthRequest,
       size,
       priceInr,
       collectionName,
+      imageUrl,
     } = req.body ?? {};
     const [existing] = await db
       .select()
@@ -124,6 +133,7 @@ fashionRouter.patch('/wardrobe/items/:id', requireAuth, async (req: AuthRequest,
         size: typeof size === 'string' ? size.slice(0, 20) : existing.size,
         priceInr: typeof priceInr === 'number' ? priceInr : existing.priceInr,
         collectionName: typeof collectionName === 'string' ? collectionName.slice(0, 60) : existing.collectionName,
+        imageUrl: imageUrl === undefined ? existing.imageUrl : safeWardrobeImage(imageUrl) || existing.imageUrl,
       })
       .where(eq(wardrobeItems.id, id))
       .returning();

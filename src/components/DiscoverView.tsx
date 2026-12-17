@@ -1089,7 +1089,7 @@ export function DiscoverView({
               <div className="p-12 text-center border border-[#E7E2DA] dark:border-zinc-800 rounded-lg bg-white dark:bg-[#141418]">
                 <p className="font-editorial text-2xl mb-1">Upload or describe a look</p>
                 <p className="text-xs text-[#6E6963] dark:text-zinc-400">
-                  Gemini visual analysis matches silhouettes, fabrics, and palettes against verified brand catalogs.
+                  AI photo analysis matches silhouettes, fabrics and colours against verified brand catalogues.
                 </p>
               </div>
             )}

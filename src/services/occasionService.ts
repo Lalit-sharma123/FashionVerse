@@ -8,7 +8,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { aiCredits, brands, occasionPlans, products, wardrobeItems } from '../db/schema.ts';
 import { consumeAiCredit } from './aiService.ts';
-import { generateJson } from './llmClient.ts';
+import { generateJson, hasTextModel } from './llmClient.ts';
 
 // ==========================================
 // COLOURS
@@ -979,8 +979,7 @@ const AI_SCHEMA = {
 };
 
 export function textModelConfigured(): boolean {
-  const e = (n: string) => (process.env[n] ?? '').trim();
-  return Boolean((e('LLM_TEXT_BASE_URL') || e('LLM_BASE_URL')) && e('LLM_TEXT_MODEL'));
+  return hasTextModel();
 }
 
 const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');

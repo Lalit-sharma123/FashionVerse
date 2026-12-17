@@ -31,3 +31,11 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Horizontal tab rows that scroll on narrow screens without a visible scrollbar. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

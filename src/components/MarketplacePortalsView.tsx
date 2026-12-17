@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -8,6 +8,12 @@ import {
   Download,
   FileText,
   Megaphone,
+  Scissors,
+  Sparkles,
+  Users,
+  X,
+  ChevronDown,
+  Package,
   MessageSquare,
   Search,
   Send,
@@ -622,6 +628,7 @@ export function MarketplacePortalsView({
     if (!res.ok) return setErrorMsg(data.error || 'Failed to add product.');
     setProdName('');
     setStatusMsg('Product added to brand catalog.');
+    await loadAll();
   };
 
   const handleBookStylist = async (serviceId: number) => {
@@ -941,55 +948,88 @@ export function MarketplacePortalsView({
     }
   };
 
+  const portalTabs: Array<{ id: typeof portal; label: string; title: string; blurb: string; icon: typeof Sparkles }> = [
+    { id: 'creator', label: 'Creators', title: 'Creator Hub', blurb: 'Pitch brand campaigns, track affiliate earnings and keep your media kit current.', icon: Sparkles },
+    { id: 'brand', label: 'Brands', title: 'Brand & Agency Portal', blurb: 'Run your catalogue, launch creator campaigns and see how your products perform.', icon: Briefcase },
+    { id: 'stylists', label: 'Stylists', title: 'Stylist Bookings', blurb: 'Book 1-on-1 sessions with professional stylists, or offer your own packages.', icon: Scissors },
+    { id: 'community', label: 'Community', title: 'Communities & Battles', blurb: 'Join style challenges, vote in outfit battles and talk shop with people who share your taste.', icon: Users },
+    { id: 'messages', label: 'Inbox', title: 'Messages', blurb: 'Negotiate collaborations and bookings with brands, creators and stylists.', icon: MessageSquare },
+    ...(currentUser?.role === 'admin' || currentUser?.role === 'moderator'
+      ? [{ id: 'admin' as const, label: 'Admin', title: 'Admin Console', blurb: 'Moderate reports, manage users and review platform health.', icon: ShieldCheck }]
+      : []),
+  ];
+  const activeTab = portalTabs.find((t) => t.id === portal) ?? portalTabs[0];
+
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E7E2DA] dark:border-zinc-800 pb-6">
-        <div>
-          <p className="text-xs uppercase tracking-widest text-[#6E6963] dark:text-zinc-400">
-            Ecosystem Portals &amp; Ledger
-          </p>
-          <h2 className="font-editorial text-3xl sm:text-4xl font-semibold mt-1">
-            Marketplace, Stylists, Communities &amp; Governance
-          </h2>
+    <div className="space-y-6 sm:space-y-8">
+      <header className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-violet-700 dark:text-violet-400">
+              Marketplace
+            </p>
+            <h2 className="font-editorial text-3xl sm:text-[2.6rem] leading-tight font-semibold mt-1">
+              {activeTab.title}
+            </h2>
+            <p className="text-sm text-[#6E6963] dark:text-zinc-400 mt-1.5 max-w-xl">{activeTab.blurb}</p>
+          </div>
         </div>
 
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#EFEAE2] dark:bg-zinc-900 rounded-lg self-start">
-          {(
-            [
-              { id: 'creator', label: 'Creator Hub' },
-              { id: 'brand', label: 'Brand & Agency Portal' },
-              { id: 'stylists', label: 'Stylist Bookings' },
-              { id: 'community', label: 'Communities & Battles' },
-              { id: 'messages', label: 'Messages' },
-              ...(currentUser?.role === 'admin' || currentUser?.role === 'moderator'
-                ? [{ id: 'admin', label: 'Admin Console' }]
-                : []),
-            ] as Array<{ id: typeof portal; label: string }>
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setPortal(t.id)}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                portal === t.id
-                  ? 'bg-white dark:bg-zinc-800 text-[#141312] dark:text-white shadow-xs'
-                  : 'text-[#6E6963] dark:text-zinc-400'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      </div>
+        <nav
+          aria-label="Marketplace sections"
+          className="sticky top-14 md:top-0 z-20 -mx-4 sm:mx-0 bg-white/90 dark:bg-black/85 backdrop-blur border-b border-[#E7E2DA] dark:border-zinc-800"
+        >
+          <div className="flex gap-1 overflow-x-auto no-scrollbar px-4 sm:px-0" role="tablist">
+            {portalTabs.map((t) => {
+              const Icon = t.icon;
+              const active = portal === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setPortal(t.id)}
+                  className={`relative inline-flex items-center gap-2 px-3 sm:px-4 py-3 text-sm whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'text-[#141312] dark:text-white font-semibold'
+                      : 'text-[#6E6963] dark:text-zinc-400 hover:text-[#141312] dark:hover:text-white'
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 ${active ? 'text-violet-700 dark:text-violet-400' : ''}`} aria-hidden />
+                  <span>{t.label}</span>
+                  {active && (
+                    <span className="absolute left-2 right-2 -bottom-px h-0.5 rounded-full bg-violet-700 dark:bg-violet-400" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </header>
 
       {statusMsg && (
-        <div className="p-3.5 text-xs border border-emerald-300 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 rounded-md">
-          {statusMsg}
+        <div
+          role="status"
+          className="flex items-start gap-2.5 p-3.5 text-sm border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 rounded-xl"
+        >
+          <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" aria-hidden />
+          <p className="flex-1">{statusMsg}</p>
+          <button type="button" onClick={() => setStatusMsg('')} aria-label="Dismiss message" className="opacity-70 hover:opacity-100">
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
       {errorMsg && (
-        <div className="p-3.5 text-xs border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-300 rounded-md">
-          {errorMsg}
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 p-3.5 text-sm border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-300 rounded-xl"
+        >
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden />
+          <p className="flex-1">{errorMsg}</p>
+          <button type="button" onClick={() => setErrorMsg('')} aria-label="Dismiss error" className="opacity-70 hover:opacity-100">
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -999,24 +1039,27 @@ export function MarketplacePortalsView({
           {/* Ledger Metrics Strip */}
           {earnings && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg">
-                <p className="text-xs text-[#6E6963] dark:text-zinc-400">Available Ledger Balance</p>
-                <p className="font-mono text-2xl font-semibold tabular-nums mt-1">
-                  ₹{earnings.availableBalanceInr.toLocaleString('en-IN')}
-                </p>
-              </div>
-              <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg">
-                <p className="text-xs text-[#6E6963] dark:text-zinc-400">Withdrawable Now</p>
-                <p className="font-mono text-2xl font-semibold tabular-nums mt-1">
-                  ₹{earnings.withdrawableInr.toLocaleString('en-IN')}
-                </p>
-              </div>
-              <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg">
-                <p className="text-xs text-[#6E6963] dark:text-zinc-400">Pending Payouts</p>
-                <p className="font-mono text-2xl font-semibold tabular-nums mt-1">
-                  ₹{earnings.pendingPayoutInr.toLocaleString('en-IN')}
-                </p>
-              </div>
+              {[
+                { label: 'Available balance', value: earnings.availableBalanceInr, note: 'Earned from campaigns and affiliate sales', featured: true },
+                { label: 'Withdrawable now', value: earnings.withdrawableInr, note: 'Cleared and ready to pay out', featured: false },
+                { label: 'Pending payouts', value: earnings.pendingPayoutInr, note: 'Requested, waiting to be paid', featured: false },
+              ].map((c) => (
+                <div
+                  key={c.label}
+                  className={`p-5 rounded-xl border ${
+                    c.featured
+                      ? 'bg-[#141312] dark:bg-violet-950/40 text-white border-[#141312] dark:border-violet-900'
+                      : 'bg-white dark:bg-[#141418] border-[#E7E2DA] dark:border-zinc-800'
+                  }`}
+                >
+                  <p className={`text-xs flex items-center gap-1.5 ${c.featured ? 'text-white/70' : 'text-[#6E6963] dark:text-zinc-400'}`}>
+                    <Wallet className="w-3.5 h-3.5" aria-hidden />
+                    {c.label}
+                  </p>
+                  <p className="text-3xl font-semibold tabular-nums tracking-tight mt-2">₹{c.value.toLocaleString('en-IN')}</p>
+                  <p className={`text-[11px] mt-1 ${c.featured ? 'text-white/60' : 'text-[#6E6963] dark:text-zinc-500'}`}>{c.note}</p>
+                </div>
+              ))}
             </div>
           )}
 
@@ -1035,7 +1078,7 @@ export function MarketplacePortalsView({
                   Export Media Kit (JSON)
                 </button>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 {[
                   { label: 'Followers', value: creatorAnalytics.followersCount },
                   { label: 'Look Impressions', value: creatorAnalytics.totalImpressions },
@@ -1045,10 +1088,10 @@ export function MarketplacePortalsView({
                 ].map((m) => (
                   <div
                     key={m.label}
-                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg"
+                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl"
                   >
                     <p className="text-xs text-[#6E6963] dark:text-zinc-400">{m.label}</p>
-                    <p className="font-mono text-lg font-semibold tabular-nums mt-1">{m.value}</p>
+                    <p className="text-2xl font-semibold tabular-nums tracking-tight mt-1">{m.value}</p>
                   </div>
                 ))}
               </div>
@@ -1061,7 +1104,7 @@ export function MarketplacePortalsView({
               {campaigns.map((c) => (
                 <div
                   key={c.id}
-                  className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
+                  className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3"
                 >
                   <div className="flex items-center justify-between text-xs text-[#6E6963] dark:text-zinc-400">
                     <span>
@@ -1132,7 +1175,7 @@ export function MarketplacePortalsView({
                   collaborations.map((col) => (
                     <div
                       key={col.id}
-                      className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2.5"
+                      className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-2.5"
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div>
@@ -1254,9 +1297,12 @@ export function MarketplacePortalsView({
               {/* Apply form */}
               <form
                 onSubmit={handleApplyCampaign}
-                className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
+                className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3"
               >
-                <h4 className="font-editorial text-xl font-semibold">Apply to Campaign</h4>
+                <div>
+                  <h4 className="font-editorial text-xl font-semibold">Pitch a campaign</h4>
+                  <p className="text-xs text-[#6E6963] dark:text-zinc-400 mt-0.5">Pick a brief, propose your rate and say why you fit.</p>
+                </div>
                 <select
                   value={applyCampaignId}
                   onChange={(e) => setApplyCampaignId(Number(e.target.value))}
@@ -1292,7 +1338,7 @@ export function MarketplacePortalsView({
               </form>
 
               {/* Affiliate Links */}
-              <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+              <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3">
                 <h4 className="font-editorial text-xl font-semibold">Affiliate Tracking Links</h4>
                 {affiliateLinks.length === 0 ? (
                   <p className="text-xs text-[#6E6963] dark:text-zinc-400">
@@ -1338,14 +1384,11 @@ export function MarketplacePortalsView({
 
               {/* Payout Request */}
               {currentUser && (
-                <form
+                <ToolCard icon={Wallet} title="Request a payout" hint="Amount (min ₹100) and your UPI or bank handle">
+<form
                   onSubmit={handleRequestPayout}
-                  className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
+                  className="space-y-3"
                 >
-                  <h4 className="font-editorial text-xl font-semibold flex items-center gap-2">
-                    <Wallet className="w-4 h-4 text-violet-700 dark:text-violet-400" />
-                    Request Ledger Payout
-                  </h4>
                   <div className="grid grid-cols-2 gap-2">
                     <input
                       type="number"
@@ -1368,10 +1411,11 @@ export function MarketplacePortalsView({
                     Submit Payout Request
                   </button>
                 </form>
+</ToolCard>
               )}
 
               {earnings && (earnings.ledgerEntries.length > 0 || earnings.payoutRequests.length > 0) && (
-                <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs">
+                <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3 text-xs">
                   <h4 className="font-editorial text-xl font-semibold">Ledger Statement &amp; Payouts</h4>
                   {earnings.payoutRequests.length > 0 && (
                     <div className="space-y-1">
@@ -1410,11 +1454,11 @@ export function MarketplacePortalsView({
 
               {/* Creator Media Kit & Availability Editor */}
               {currentUser && (
-                <form
+                <ToolCard icon={FileText} title="Media kit & rate card" hint="Niche, audience, engagement and your rate brands see">
+<form
                   onSubmit={handleSaveCreatorMediaKit}
-                  className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs"
+                  className="space-y-3 text-xs"
                 >
-                  <h4 className="font-editorial text-xl font-semibold">Creator Media Kit &amp; Rate Card</h4>
                   <input
                     type="text"
                     value={creatorKitNiche}
@@ -1469,15 +1513,13 @@ export function MarketplacePortalsView({
                     Save Creator Profile
                   </button>
                 </form>
+</ToolCard>
               )}
 
               {/* Creator Sponsored Boost */}
               {currentUser && (
-                <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs">
-                  <h4 className="font-editorial text-xl font-semibold flex items-center gap-2">
-                    <Megaphone className="w-4 h-4 text-violet-700 dark:text-violet-400" />
-                    Boost Look or Catalog Piece
-                  </h4>
+                <ToolCard icon={Megaphone} title="Boost a look or product" hint="Promote a post or catalogue piece with a paid boost">
+<div className="space-y-3 text-xs">
                   <form onSubmit={handleCreateAdCampaign} className="space-y-2.5">
                     <input
                       type="text"
@@ -1549,6 +1591,7 @@ export function MarketplacePortalsView({
                     </div>
                   )}
                 </div>
+</ToolCard>
               )}
             </div>
           </div>
@@ -1556,221 +1599,21 @@ export function MarketplacePortalsView({
       )}
 
       {/* BRAND PORTAL */}
-      {portal === 'brand' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          <div className="lg:col-span-5 space-y-6">
-            <form
-              onSubmit={handleRegisterBrand}
-              className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
-            >
-              <h3 className="font-editorial text-2xl font-semibold flex items-center gap-2">
-                <Briefcase className="w-4 h-4" />
-                Register Brand House
-              </h3>
-              <input
-                type="text"
-                required
-                value={brandName}
-                onChange={(e) => setBrandName(e.target.value)}
-                placeholder="Brand Name (e.g. Vana Loom)"
-                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-              />
-              <textarea
-                rows={2}
-                required
-                value={brandDesc}
-                onChange={(e) => setBrandDesc(e.target.value)}
-                placeholder="Brand story, craft focus, and sustainability standards..."
-                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-              />
-              <button
-                type="submit"
-                className="w-full py-2 text-xs font-medium bg-violet-700 text-white rounded-md"
-              >
-                Create Brand Account
-              </button>
-            </form>
+      {portal === 'brand' && (() => {
+        const ownsBrand = brandsList.some((b) => b.ownerUserId === currentUser?.id);
+        return (
+        <div className="space-y-8">
+          {!ownsBrand && (
+            <div className="rounded-2xl border border-violet-200 dark:border-violet-900/60 bg-gradient-to-br from-violet-50 via-white to-[#F6F2EC] dark:from-violet-950/40 dark:via-[#141418] dark:to-[#141418] p-6 sm:p-8">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-violet-700 dark:text-violet-400">For brands</p>
+              <h3 className="font-editorial text-2xl sm:text-3xl font-semibold mt-1">Open your store on FashionVerse</h3>
+              <p className="text-sm text-[#57524C] dark:text-zinc-300 mt-2 max-w-lg">
+                Register your brand to list products, let AI write and check your listings, publish size charts and work with creators.
+                Start with <span className="font-semibold">Register your brand</span> under Quick actions.
+              </p>
+            </div>
+          )}
 
-            <form
-              onSubmit={handleAddBrandProduct}
-              className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
-            >
-              <h4 className="font-editorial text-xl font-semibold">Add Catalog Product</h4>
-              <input
-                type="text"
-                required
-                value={prodName}
-                onChange={(e) => setProdName(e.target.value)}
-                placeholder="Product Name"
-                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  required
-                  value={prodPrice}
-                  onChange={(e) => setProdPrice(e.target.value)}
-                  placeholder="Price (₹)"
-                  className="px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                />
-                <input
-                  type="text"
-                  value={prodCategory}
-                  onChange={(e) => setProdCategory(e.target.value)}
-                  placeholder="Category"
-                  className="px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2 text-xs font-medium border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
-              >
-                Publish Product
-              </button>
-            </form>
-
-            <form
-              onSubmit={handleLaunchCampaign}
-              className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
-            >
-              <h4 className="font-editorial text-xl font-semibold">Launch Creator Campaign</h4>
-              <input
-                type="text"
-                required
-                value={campTitle}
-                onChange={(e) => setCampTitle(e.target.value)}
-                placeholder="Campaign Title"
-                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-              />
-              <textarea
-                rows={2}
-                required
-                value={campDesc}
-                onChange={(e) => setCampDesc(e.target.value)}
-                placeholder="Deliverables and styling brief..."
-                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-              />
-              <input
-                type="number"
-                required
-                value={campBudget}
-                onChange={(e) => setCampBudget(e.target.value)}
-                placeholder="Total Budget (₹)"
-                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-              />
-              <button
-                type="submit"
-                className="w-full py-2 text-xs font-medium bg-violet-700 text-white rounded-md"
-              >
-                Publish Campaign
-              </button>
-            </form>
-
-            <form
-              onSubmit={handleInviteCreator}
-              className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
-            >
-              <h4 className="font-editorial text-xl font-semibold">Invite Creator to Campaign</h4>
-              <select
-                value={inviteCampaignId}
-                onChange={(e) => setInviteCampaignId(Number(e.target.value))}
-                className="w-full px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
-              >
-                {campaigns.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.title}
-                  </option>
-                ))}
-              </select>
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={inviteCreatorId}
-                  onChange={(e) => setInviteCreatorId(Number(e.target.value))}
-                  className="px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
-                >
-                  {creatorsList.map((cr) => (
-                    <option key={cr.userId} value={cr.userId}>
-                      {cr.displayName} (@{cr.username})
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  value={inviteRate}
-                  onChange={(e) => setInviteRate(e.target.value)}
-                  placeholder="Offer (₹)"
-                  className="px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                />
-              </div>
-              <input
-                type="text"
-                value={inviteMessage}
-                onChange={(e) => setInviteMessage(e.target.value)}
-                placeholder="Personal brief or deliverable note..."
-                className="w-full px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-              />
-              <button
-                type="submit"
-                className="w-full py-2 text-xs font-medium border border-violet-700 text-violet-700 dark:text-violet-400 rounded-md"
-              >
-                Send Direct Invite
-              </button>
-            </form>
-
-            {/* Agency Multi-Client Roster */}
-            <form
-              onSubmit={handleAddAgencyClient}
-              className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs"
-            >
-              <h4 className="font-editorial text-xl font-semibold">Agency Client Management</h4>
-              <input
-                type="text"
-                required
-                value={agNewBrandName}
-                onChange={(e) => setAgNewBrandName(e.target.value)}
-                placeholder="Client Fashion House Name"
-                className="w-full px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={agNewBrandCat}
-                  onChange={(e) => setAgNewBrandCat(e.target.value)}
-                  placeholder="Category"
-                  className="px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                />
-                <input
-                  type="number"
-                  value={agRetainerInr}
-                  onChange={(e) => setAgRetainerInr(e.target.value)}
-                  placeholder="Monthly Retainer ₹"
-                  className="px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                />
-              </div>
-              <input
-                type="text"
-                value={agNotes}
-                onChange={(e) => setAgNotes(e.target.value)}
-                placeholder="Retainer scope (creator management, PR)..."
-                className="w-full px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-              />
-              <button type="submit" className="w-full py-2 font-medium bg-violet-700 text-white rounded-md">
-                Onboard Agency Client
-              </button>
-              {agencyClients.length > 0 && (
-                <div className="pt-2 border-t border-[#EFEAE2] dark:border-zinc-800 space-y-1.5">
-                  {agencyClients.map((cl) => (
-                    <div key={cl.id} className="flex items-center justify-between">
-                      <span className="font-medium">{cl.brandName} ({cl.brandCategory})</span>
-                      <span className="font-mono">₹{cl.retainerInr.toLocaleString('en-IN')}/mo</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </form>
-          </div>
-
-          <div className="lg:col-span-7 space-y-6">
             {brandAnalytics?.hasBrand && brandAnalytics.metrics && (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1815,16 +1658,16 @@ export function MarketplacePortalsView({
                   ].map((bm) => (
                     <div
                       key={bm.label}
-                      className="p-3.5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg"
+                      className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl"
                     >
-                      <p className="text-[11px] text-[#6E6963] dark:text-zinc-400">{bm.label}</p>
-                      <p className="font-mono text-base font-semibold tabular-nums mt-0.5">{bm.val}</p>
+                      <p className="text-xs text-[#6E6963] dark:text-zinc-400">{bm.label}</p>
+                      <p className="text-2xl font-semibold tabular-nums tracking-tight mt-1">{bm.val}</p>
                     </div>
                   ))}
                 </div>
 
                 {brandAnalytics.campaigns && brandAnalytics.campaigns.length > 0 && (
-                  <div className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2.5">
+                  <div className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-2.5">
                     <p className="text-xs font-semibold">Campaign Budget Utilization</p>
                     {brandAnalytics.campaigns.map((camp) => {
                       const pct =
@@ -1850,6 +1693,8 @@ export function MarketplacePortalsView({
               </div>
             )}
 
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <div className="lg:col-span-7 space-y-6">
             {/* Brand Catalog Inventory Toggle */}
             {(() => {
               const myBrandIds = new Set(
@@ -1860,35 +1705,59 @@ export function MarketplacePortalsView({
               const myProducts = catalogProducts.filter((p) => myBrandIds.has(p.brandId));
               if (myProducts.length === 0) return null;
               return (
-                <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
-                  <h4 className="font-editorial text-xl font-semibold">Brand Catalog Stock Management</h4>
-                  <div className="space-y-2 text-xs">
+                <section className="bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl">
+                  <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3">
+                    <div>
+                      <h4 className="font-editorial text-xl font-semibold">Your catalogue</h4>
+                      <p className="text-xs text-[#6E6963] dark:text-zinc-400 mt-0.5">
+                        {myProducts.length} product{myProducts.length === 1 ? '' : 's'} ·{' '}
+                        {myProducts.filter((p) => p.inStock).length} in stock
+                      </p>
+                    </div>
+                  </div>
+                  <ul className="divide-y divide-[#EFEAE2] dark:divide-zinc-800 max-h-[420px] overflow-y-auto">
                     {myProducts.map((p) => (
-                      <div
-                        key={p.id}
-                        className="flex items-center justify-between py-2 border-b border-[#EFEAE2] dark:border-zinc-800 last:border-none"
-                      >
-                        <div>
-                          <span className="font-semibold">{p.name}</span>
-                          <span className="text-[#6E6963] ml-2">
-                            ₹{p.priceInr.toLocaleString('en-IN')} · {p.category}
+                      <li key={p.id} className="flex items-center gap-3 px-5 py-3">
+                        {p.imageUrl ? (
+                          <img src={p.imageUrl} alt="" className="w-11 h-11 rounded-lg object-cover bg-[#EFEAE2] shrink-0" loading="lazy" />
+                        ) : (
+                          <span className="w-11 h-11 rounded-lg bg-[#EFEAE2] dark:bg-zinc-800 flex items-center justify-center shrink-0">
+                            <Package className="w-4 h-4 text-[#6E6963]" aria-hidden />
                           </span>
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium truncate">{p.name}</p>
+                          <p className="text-xs text-[#6E6963] dark:text-zinc-400 truncate">
+                            ₹{p.priceInr.toLocaleString('en-IN')} · {p.category} · {p.clicksCount} click{p.clicksCount === 1 ? '' : 's'}
+                          </p>
                         </div>
                         <button
                           type="button"
+                          role="switch"
+                          aria-checked={p.inStock}
+                          aria-label={`${p.name}: ${p.inStock ? 'in stock' : 'out of stock'}`}
                           onClick={() => handleToggleProductStock(p)}
-                          className={`px-2.5 py-1 rounded border ${
-                            p.inStock
-                              ? 'border-emerald-600 text-emerald-700 dark:text-emerald-400'
-                              : 'border-amber-500 text-amber-700 dark:text-amber-400'
-                          }`}
+                          className="flex items-center gap-2 shrink-0 text-xs"
                         >
-                          {p.inStock ? 'In Stock (Toggle)' : 'Out of Stock'}
+                          <span className={`hidden sm:inline ${p.inStock ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
+                            {p.inStock ? 'In stock' : 'Sold out'}
+                          </span>
+                          <span
+                            className={`relative w-9 h-5 rounded-full transition-colors ${
+                              p.inStock ? 'bg-emerald-600' : 'bg-[#D7D0C5] dark:bg-zinc-700'
+                            }`}
+                          >
+                            <span
+                              className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                                p.inStock ? 'translate-x-4' : ''
+                              }`}
+                            />
+                          </span>
                         </button>
-                      </div>
+                      </li>
                     ))}
-                  </div>
-                </div>
+                  </ul>
+                </section>
               );
             })()}
 
@@ -1897,7 +1766,7 @@ export function MarketplacePortalsView({
             </h3>
 
             {applications.length === 0 && collaborations.length === 0 ? (
-              <div className="p-10 text-center border border-[#E7E2DA] dark:border-zinc-800 rounded-lg bg-white dark:bg-[#141418]">
+              <div className="p-10 text-center border border-[#E7E2DA] dark:border-zinc-800 rounded-xl bg-white dark:bg-[#141418]">
                 <p className="text-sm text-[#6E6963] dark:text-zinc-400">
                   No applications or active collaborations yet.
                 </p>
@@ -1907,7 +1776,7 @@ export function MarketplacePortalsView({
                 {applications.map((app) => (
                   <div
                     key={app.id}
-                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
+                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
@@ -1980,7 +1849,7 @@ export function MarketplacePortalsView({
                 {collaborations.map((col) => (
                   <div
                     key={col.id}
-                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2.5"
+                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-2.5"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
@@ -2075,6 +1944,226 @@ export function MarketplacePortalsView({
                 ))}
               </div>
             )}
+            </div>
+
+            <aside className="lg:col-span-5 space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6E6963] dark:text-zinc-400">Quick actions</h3>
+            <ToolCard icon={Briefcase} title={ownsBrand ? 'Register another brand' : 'Register your brand'} hint="Create a brand house to sell and run campaigns" defaultOpen={!ownsBrand}>
+<form
+              onSubmit={handleRegisterBrand}
+              className="space-y-3"
+            >
+              
+              <input
+                type="text"
+                required
+                value={brandName}
+                onChange={(e) => setBrandName(e.target.value)}
+                placeholder="Brand Name (e.g. Vana Loom)"
+                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <textarea
+                rows={2}
+                required
+                value={brandDesc}
+                onChange={(e) => setBrandDesc(e.target.value)}
+                placeholder="Brand story, craft focus, and sustainability standards..."
+                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <button
+                type="submit"
+                className="w-full py-2 text-xs font-medium bg-violet-700 text-white rounded-md"
+              >
+                Create Brand Account
+              </button>
+            </form>
+</ToolCard>
+
+            <ToolCard icon={Package} title="Quick add product" hint="Name, price and category. For a complete AI-written listing use the Listing Assistant below." defaultOpen={ownsBrand}>
+<form
+              onSubmit={handleAddBrandProduct}
+              className="space-y-3"
+            >
+              
+              <input
+                type="text"
+                required
+                value={prodName}
+                onChange={(e) => setProdName(e.target.value)}
+                placeholder="Product Name"
+                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  required
+                  value={prodPrice}
+                  onChange={(e) => setProdPrice(e.target.value)}
+                  placeholder="Price (₹)"
+                  className="px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+                <input
+                  type="text"
+                  value={prodCategory}
+                  onChange={(e) => setProdCategory(e.target.value)}
+                  placeholder="Category"
+                  className="px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full py-2 text-xs font-medium border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
+              >
+                Publish Product
+              </button>
+            </form>
+</ToolCard>
+
+            <ToolCard icon={Megaphone} title="Launch a creator campaign" hint="Brief creators and set a budget they can pitch against">
+<form
+              onSubmit={handleLaunchCampaign}
+              className="space-y-3"
+            >
+              
+              <input
+                type="text"
+                required
+                value={campTitle}
+                onChange={(e) => setCampTitle(e.target.value)}
+                placeholder="Campaign Title"
+                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <textarea
+                rows={2}
+                required
+                value={campDesc}
+                onChange={(e) => setCampDesc(e.target.value)}
+                placeholder="Deliverables and styling brief..."
+                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <input
+                type="number"
+                required
+                value={campBudget}
+                onChange={(e) => setCampBudget(e.target.value)}
+                placeholder="Total Budget (₹)"
+                className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <button
+                type="submit"
+                className="w-full py-2 text-xs font-medium bg-violet-700 text-white rounded-md"
+              >
+                Publish Campaign
+              </button>
+            </form>
+</ToolCard>
+
+            <ToolCard icon={Send} title="Invite a creator" hint="Send a direct offer for one of your campaigns">
+<form
+              onSubmit={handleInviteCreator}
+              className="space-y-3"
+            >
+              
+              <select
+                value={inviteCampaignId}
+                onChange={(e) => setInviteCampaignId(Number(e.target.value))}
+                className="w-full px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+              >
+                {campaigns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={inviteCreatorId}
+                  onChange={(e) => setInviteCreatorId(Number(e.target.value))}
+                  className="px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                >
+                  {creatorsList.map((cr) => (
+                    <option key={cr.userId} value={cr.userId}>
+                      {cr.displayName} (@{cr.username})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  value={inviteRate}
+                  onChange={(e) => setInviteRate(e.target.value)}
+                  placeholder="Offer (₹)"
+                  className="px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+              </div>
+              <input
+                type="text"
+                value={inviteMessage}
+                onChange={(e) => setInviteMessage(e.target.value)}
+                placeholder="Personal brief or deliverable note..."
+                className="w-full px-3 py-2 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <button
+                type="submit"
+                className="w-full py-2 text-xs font-medium border border-violet-700 text-violet-700 dark:text-violet-400 rounded-md"
+              >
+                Send Direct Invite
+              </button>
+            </form>
+</ToolCard>
+
+                        <ToolCard icon={FileText} title="Agency clients" hint="Track the fashion houses you manage on retainer">
+<form
+              onSubmit={handleAddAgencyClient}
+              className="space-y-3 text-xs"
+            >
+              
+              <input
+                type="text"
+                required
+                value={agNewBrandName}
+                onChange={(e) => setAgNewBrandName(e.target.value)}
+                placeholder="Client Fashion House Name"
+                className="w-full px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={agNewBrandCat}
+                  onChange={(e) => setAgNewBrandCat(e.target.value)}
+                  placeholder="Category"
+                  className="px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+                <input
+                  type="number"
+                  value={agRetainerInr}
+                  onChange={(e) => setAgRetainerInr(e.target.value)}
+                  placeholder="Monthly Retainer ₹"
+                  className="px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+              </div>
+              <input
+                type="text"
+                value={agNotes}
+                onChange={(e) => setAgNotes(e.target.value)}
+                placeholder="Retainer scope (creator management, PR)..."
+                className="w-full px-3 py-2 rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+              />
+              <button type="submit" className="w-full py-2 font-medium bg-violet-700 text-white rounded-md">
+                Onboard Agency Client
+              </button>
+              {agencyClients.length > 0 && (
+                <div className="pt-2 border-t border-[#EFEAE2] dark:border-zinc-800 space-y-1.5">
+                  {agencyClients.map((cl) => (
+                    <div key={cl.id} className="flex items-center justify-between">
+                      <span className="font-medium">{cl.brandName} ({cl.brandCategory})</span>
+                      <span className="font-mono">₹{cl.retainerInr.toLocaleString('en-IN')}/mo</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </form>
+</ToolCard>
+            </aside>
           </div>
 
           {/* Fit & sizing: only for brands this user owns (or every brand for admins) */}
@@ -2082,14 +2171,15 @@ export function MarketplacePortalsView({
             const fitBrands = brandsList.filter((b) => b.ownerUserId === currentUser?.id || currentUser?.role === 'admin');
             if (!currentUser || fitBrands.length === 0) return null;
             return (
-              <div className="lg:col-span-12 space-y-8">
+              <div className="space-y-8">
                 <ListingAssistant brands={fitBrands} onCatalogChanged={() => void loadAll()} />
                 <BrandFitDashboard brands={fitBrands} products={catalogProducts} />
               </div>
             );
           })()}
         </div>
-      )}
+        );
+      })()}
 
       {/* STYLIST MARKETPLACE */}
       {portal === 'stylists' && (
@@ -2109,7 +2199,7 @@ export function MarketplacePortalsView({
             {stylists.map((s) => (
               <div
                 key={s.id}
-                className="p-6 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-4"
+                className="p-6 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-4"
               >
                 <div>
                   <p className="text-xs text-[#6E6963] dark:text-zinc-400">
@@ -2170,7 +2260,7 @@ export function MarketplacePortalsView({
             {currentUser && (
               <form
                 onSubmit={handleSaveStylistSlots}
-                className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs"
+                className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3 text-xs"
               >
                 <h4 className="font-editorial text-xl font-semibold">Manage Stylist Availability Slots</h4>
                 <input
@@ -2192,7 +2282,7 @@ export function MarketplacePortalsView({
             {currentUser && (
               <form
                 onSubmit={handleCreateStylistService}
-                className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3"
+                className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3"
               >
                 <h4 className="font-editorial text-xl font-semibold">Offer a Styling Package</h4>
                 <input
@@ -2220,7 +2310,7 @@ export function MarketplacePortalsView({
               </form>
             )}
 
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3">
               <h4 className="font-editorial text-xl font-semibold flex items-center gap-2">
                 <CalendarCheck className="w-4 h-4 text-violet-700 dark:text-violet-400" />
                 My Consultation Bookings
@@ -2279,7 +2369,7 @@ export function MarketplacePortalsView({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <div className="lg:col-span-4 space-y-4">
             <h3 className="font-editorial text-2xl font-semibold">Direct Messages</h3>
-            <div className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-2">
+            <div className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-2">
               <p className="text-xs font-medium text-[#6E6963] dark:text-zinc-400">
                 Start Conversation
               </p>
@@ -2315,7 +2405,7 @@ export function MarketplacePortalsView({
             </div>
           </div>
 
-          <div className="lg:col-span-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-5 flex flex-col min-h-[380px]">
+          <div className="lg:col-span-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl p-5 flex flex-col min-h-[380px]">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EFEAE2] dark:border-zinc-800">
               <h4 className="font-editorial text-xl font-semibold flex items-center gap-2">
                 <MessageSquare className="w-4 h-4" />
@@ -2475,7 +2565,7 @@ export function MarketplacePortalsView({
                 ].map((kpi) => (
                   <div
                     key={kpi.label}
-                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg"
+                    className="p-4 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl"
                   >
                     <p className="text-xs text-[#6E6963] dark:text-zinc-400">{kpi.label}</p>
                     <p className="font-mono text-xl font-semibold tabular-nums mt-1">{kpi.val}</p>
@@ -2484,7 +2574,7 @@ export function MarketplacePortalsView({
               </div>
 
               {/* Revenue Breakdown SVG Chart */}
-              <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+              <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3">
                 <h4 className="font-editorial text-xl font-semibold">Revenue by Stream (Ledger Verified)</h4>
                 <div className="space-y-2.5">
                   {Object.entries(adminOverview.revenueBySource).map(([source, amount]) => {
@@ -2517,7 +2607,7 @@ export function MarketplacePortalsView({
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Verification Requests */}
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3">
               <h4 className="font-editorial text-xl font-semibold">Verification Queue</h4>
               {adminVerifs.length === 0 ? (
                 <p className="text-xs text-[#6E6963]">No verification requests.</p>
@@ -2571,7 +2661,7 @@ export function MarketplacePortalsView({
             </div>
 
             {/* Payout Queue */}
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3">
               <h4 className="font-editorial text-xl font-semibold">Payout Disbursements</h4>
               {adminPayouts.length === 0 ? (
                 <p className="text-xs text-[#6E6963]">No payout requests.</p>
@@ -2610,7 +2700,7 @@ export function MarketplacePortalsView({
             </div>
 
             {/* Configurable Commission Settings */}
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3">
               <h4 className="font-editorial text-xl font-semibold">Configurable Commission Rates</h4>
               {platformSettings.map((s) => (
                 <div key={s.key} className="flex items-center justify-between gap-3 text-xs">
@@ -2637,7 +2727,7 @@ export function MarketplacePortalsView({
             </div>
 
             {/* Moderation Reports */}
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3">
               <h4 className="font-editorial text-xl font-semibold">Moderation Reports</h4>
               {adminReports.length === 0 ? (
                 <p className="text-xs text-[#6E6963]">No open reports.</p>
@@ -2673,7 +2763,7 @@ export function MarketplacePortalsView({
               )}
             </div>
             {/* Disputes Resolution Queue */}
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3">
               <h4 className="font-editorial text-xl font-semibold flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-600" />
                 Collaboration Disputes Queue
@@ -2733,7 +2823,7 @@ export function MarketplacePortalsView({
             </div>
 
             {/* Platform Announcement Broadcast & Settings */}
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs">
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3 text-xs">
               <h4 className="font-editorial text-xl font-semibold">Platform Announcement Banner</h4>
               <div className="flex gap-2">
                 <input
@@ -2764,7 +2854,7 @@ export function MarketplacePortalsView({
             </div>
 
             {/* Support Tickets Moderation Queue */}
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs">
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3 text-xs">
               <h4 className="font-editorial text-xl font-semibold flex items-center gap-2">
                 <TicketCheck className="w-4 h-4 text-violet-700 dark:text-violet-400" />
                 Support Tickets Queue ({adminTickets.length})
@@ -2823,7 +2913,7 @@ export function MarketplacePortalsView({
 
             {/* Promo Coupons Management */}
             {currentUser?.role === 'admin' && (
-              <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs">
+              <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3 text-xs">
                 <h4 className="font-editorial text-xl font-semibold flex items-center gap-2">
                   <Tag className="w-4 h-4 text-violet-700 dark:text-violet-400" />
                   Subscription Promo Coupons
@@ -2893,7 +2983,7 @@ export function MarketplacePortalsView({
             )}
 
             {/* Sponsored Ads Overview */}
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3 text-xs">
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3 text-xs">
               <h4 className="font-editorial text-xl font-semibold">Sponsored Ad Campaigns ({adminAds.length})</h4>
               {adminAds.length === 0 ? (
                 <p className="text-[#6E6963]">No promoted ads active.</p>
@@ -2912,7 +3002,7 @@ export function MarketplacePortalsView({
             </div>
 
             {/* Platform Audit Logs */}
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg space-y-3">
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl space-y-3">
               <h4 className="font-editorial text-xl font-semibold">Admin Audit Logs</h4>
               {adminAuditLogs.length === 0 ? (
                 <p className="text-xs text-[#6E6963]">No administrative actions logged yet.</p>
@@ -2940,7 +3030,7 @@ export function MarketplacePortalsView({
 
           {/* User RBAC Table */}
           {adminUsers.length > 0 && (
-            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg overflow-x-auto space-y-3">
+            <div className="p-5 bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl overflow-x-auto space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <h4 className="font-editorial text-xl font-semibold">User RBAC Directory</h4>
                 <input
@@ -3027,5 +3117,41 @@ export function MarketplacePortalsView({
         </div>
       )}
     </div>
+  );
+}
+
+function ToolCard({
+  icon: Icon,
+  title,
+  hint,
+  defaultOpen = false,
+  children,
+}: {
+  icon: typeof Package;
+  title: string;
+  hint: string;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  useEffect(() => setOpen(defaultOpen), [defaultOpen]);
+  return (
+    <details
+      open={open}
+      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+      className="group bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-xl open:shadow-sm transition-shadow"
+    >
+      <summary className="flex items-center gap-3 px-4 py-3.5 cursor-pointer list-none [&::-webkit-details-marker]:hidden select-none">
+        <span className="w-9 h-9 rounded-lg bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-400 flex items-center justify-center shrink-0">
+          <Icon className="w-4 h-4" aria-hidden />
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-sm font-semibold">{title}</span>
+          <span className="block text-xs text-[#6E6963] dark:text-zinc-400 truncate group-open:whitespace-normal">{hint}</span>
+        </span>
+        <ChevronDown className="w-4 h-4 text-[#6E6963] transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      <div className="px-4 pb-4 pt-1">{children}</div>
+    </details>
   );
 }

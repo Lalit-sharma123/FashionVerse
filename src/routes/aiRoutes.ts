@@ -25,7 +25,13 @@ aiRouter.get('/credits', requireAuth, async (req: AuthRequest, res) => {
       .limit(1);
 
     const history = await db
-      .select()
+      .select({
+        id: aiRequests.id,
+        feature: aiRequests.feature,
+        creditsSpent: aiRequests.creditsSpent,
+        promptSummary: aiRequests.promptSummary,
+        createdAt: aiRequests.createdAt,
+      })
       .from(aiRequests)
       .where(eq(aiRequests.userId, req.dbUser!.id))
       .orderBy(desc(aiRequests.createdAt))
