@@ -31,9 +31,23 @@ const __dirname = path.dirname(__filename);
 
 async function startServer() {
   const app = express();
+  // Only believe X-Forwarded-For when the operator says a reverse proxy sits in front (TRUST_PROXY=1 = one hop).
+  // Otherwise any client could spoof the header and dodge per-IP rate limits.
+  const trustProxy = process.env.TRUST_PROXY?.trim();
+  app.set('trust proxy', trustProxy ? (/^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy) : false);
   const port = Number(process.env.PORT || 3000);
 
-  app.use(express.json({ limit: '10mb' }));
+  app.use(
+    express.json({
+      limit: '10mb',
+      // Keep the exact bytes for signed webhooks: the HMAC must be checked against what was sent, not re-serialised JSON.
+      verify: (req, _res, buf) => {
+        if ((req as { url?: string }).url?.startsWith('/api/v1/payments/webhook')) {
+          (req as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+        }
+      },
+    }),
+  );
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
   // User-uploaded images (profile pictures, stories). File names are random and never reused.

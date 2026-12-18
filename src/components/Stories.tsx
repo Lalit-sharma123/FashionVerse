@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Eye, Loader2, Plus, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, Loader2, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import { authFetch, optionalAuthFetch } from '../lib/auth.ts';
 import { uploadImage } from '../lib/uploads.ts';
-import type { UserProfile } from '../types/fashionverse.ts';
+import { STORY_KINDS, type StoryKind } from '../lib/fashionSocial.ts';
+import type { Product, UserProfile } from '../types/fashionverse.ts';
 import { MediaImage } from './MediaImage.tsx';
 
 const STORY_MS = 5000;
@@ -11,6 +12,8 @@ interface StoryItem {
   id: number;
   mediaUrl: string;
   caption: string;
+  kind?: string;
+  product?: { id: number; name: string; priceInr: number; imageUrl: string; brandName: string } | null;
   createdAt: string;
   seen: boolean;
 }
@@ -38,9 +41,11 @@ interface StoriesBarProps {
   currentUser: UserProfile | null;
   onRequireSignIn: () => void;
   onSelectUsername: (username: string) => void;
+  /** Opens the shop when someone taps a story's product sticker. */
+  onOpenShop?: () => void;
 }
 
-export function StoriesBar({ currentUser, onRequireSignIn, onSelectUsername }: StoriesBarProps) {
+export function StoriesBar({ currentUser, onRequireSignIn, onSelectUsername, onOpenShop }: StoriesBarProps) {
   const [groups, setGroups] = useState<StoryGroup[]>([]);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [draft, setDraft] = useState<{ file: File; preview: string } | null>(null);
@@ -171,6 +176,11 @@ export function StoriesBar({ currentUser, onRequireSignIn, onSelectUsername }: S
             setViewerIndex(null);
             pickFile();
           }}
+          onOpenProduct={(productId) => {
+            setViewerIndex(null);
+            void fetch(`/api/v1/products/${productId}/click`, { method: 'POST' }).catch(() => undefined);
+            onOpenShop?.();
+          }}
         />
       )}
     </>
@@ -189,8 +199,22 @@ function StoryComposer({
   onShared: () => void | Promise<void>;
 }) {
   const [caption, setCaption] = useState('');
+  const [kind, setKind] = useState<StoryKind>('ootd');
+  const [products, setProducts] = useState<Product[] | null>(null);
+  const [productId, setProductId] = useState<number | null>(null);
+  const [showProducts, setShowProducts] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!showProducts || products) return;
+    optionalAuthFetch('/api/v1/products')
+      .then((r) => (r.ok ? r.json() : { products: [] }))
+      .then((d) => setProducts(d.products || []))
+      .catch(() => setProducts([]));
+  }, [showProducts, products]);
+
+  const tagged = products?.find((p) => p.id === productId) ?? null;
 
   const share = async () => {
     setBusy(true);
@@ -199,7 +223,7 @@ function StoryComposer({
       const mediaUrl = await uploadImage(file);
       const res = await authFetch('/api/v1/stories', {
         method: 'POST',
-        body: JSON.stringify({ mediaUrl, caption }),
+        body: JSON.stringify({ mediaUrl, caption, kind, productId }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not share the story.');
@@ -228,18 +252,84 @@ function StoryComposer({
             Share
           </button>
         </div>
-        <div className="w-full h-[60vh] max-h-[600px] bg-black">
+        <div className="relative w-full h-[50vh] max-h-[520px] bg-black">
           <img src={preview} alt="Story preview" className="w-full h-full object-contain" />
+          <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/90 text-neutral-900 text-xs font-semibold">
+            {STORY_KINDS.find((k) => k.id === kind)?.label}
+          </span>
+          {tagged && (
+            <span className="absolute bottom-3 left-3 right-3 flex items-center gap-2 p-1.5 pr-3 rounded-xl bg-white/95 text-neutral-900 shadow-lg">
+              <span className="w-9 h-9 rounded-lg overflow-hidden bg-neutral-100 shrink-0">
+                <MediaImage src={tagged.imageUrl} alt="" className="w-full h-full object-cover" />
+              </span>
+              <span className="min-w-0 flex-1 text-xs">
+                <span className="block font-semibold truncate">{tagged.name}</span>
+                <span className="block text-neutral-500 tabular-nums">₹{tagged.priceInr.toLocaleString('en-IN')}</span>
+              </span>
+              <ShoppingBag className="w-4 h-4 text-violet-700" />
+            </span>
+          )}
         </div>
-        <div className="p-3 space-y-2">
+        <div className="p-3 space-y-2.5">
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar" role="group" aria-label="Story type">
+            {STORY_KINDS.map((k) => (
+              <button
+                key={k.id}
+                type="button"
+                onClick={() => setKind(k.id)}
+                aria-pressed={kind === k.id}
+                className={`shrink-0 px-3 py-1 rounded-full text-xs font-medium ${
+                  kind === k.id
+                    ? 'bg-violet-700 text-white'
+                    : 'bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700'
+                }`}
+              >
+                {k.label}
+              </button>
+            ))}
+          </div>
           <input
             type="text"
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
             maxLength={200}
-            placeholder="Add a caption…"
+            placeholder={kind === 'fit_check' ? 'Ask your followers: this or that?' : 'Say something about the look…'}
             className="w-full px-3 py-2 text-sm rounded-lg bg-neutral-100 dark:bg-neutral-800 outline-none"
           />
+          <button
+            type="button"
+            onClick={() => setShowProducts((v) => !v)}
+            aria-expanded={showProducts}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-700 dark:text-violet-400"
+          >
+            <ShoppingBag className="w-3.5 h-3.5" />
+            {tagged ? 'Change product sticker' : 'Add a "Shop this" sticker'}
+          </button>
+          {showProducts && (
+            <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+              {products === null ? (
+                <p className="text-xs text-neutral-500">Loading the shop…</p>
+              ) : (
+                products.slice(0, 30).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      setProductId(productId === p.id ? null : p.id);
+                      setShowProducts(false);
+                    }}
+                    aria-pressed={productId === p.id}
+                    className={`w-16 shrink-0 rounded-lg p-0.5 text-left ${productId === p.id ? 'ring-2 ring-violet-600' : ''}`}
+                  >
+                    <span className="block aspect-square rounded-md overflow-hidden bg-neutral-100 dark:bg-neutral-800">
+                      <MediaImage src={p.imageUrl} alt={p.name} className="w-full h-full object-cover" />
+                    </span>
+                    <span className="block mt-0.5 text-[10px] leading-tight line-clamp-2">{p.name}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
           {error && <p className="text-xs text-red-600">{error}</p>}
           <p className="text-[11px] text-neutral-500">Stories disappear after 24 hours.</p>
         </div>
@@ -255,6 +345,7 @@ function StoryViewer({
   onClose,
   onSelectUsername,
   onAddStory,
+  onOpenProduct,
 }: {
   groups: StoryGroup[];
   startIndex: number;
@@ -262,6 +353,7 @@ function StoryViewer({
   onClose: () => void;
   onSelectUsername: (username: string) => void;
   onAddStory: () => void;
+  onOpenProduct: (productId: number) => void;
 }) {
   const [list, setList] = useState(groups);
   const [gi, setGi] = useState(startIndex);
@@ -417,6 +509,11 @@ function StoryViewer({
               <span className="text-sm font-semibold">{group.user.username}</span>
             </button>
             <span className="text-sm text-white/70">{ago(story.createdAt)}</span>
+            {STORY_KINDS.find((k) => k.id === story.kind) && (
+              <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[11px] font-semibold backdrop-blur-sm">
+                {STORY_KINDS.find((k) => k.id === story.kind)!.label}
+              </span>
+            )}
             {isOwn && (
               <button type="button" onClick={remove} className="ml-auto text-white/90 hover:text-white" aria-label="Delete story">
                 <Trash2 className="w-5 h-5" />
@@ -427,6 +524,26 @@ function StoryViewer({
 
         <div className="absolute bottom-0 inset-x-0 p-4 bg-gradient-to-t from-black/70 to-transparent">
           {story.caption && <p className="text-white text-sm mb-3">{story.caption}</p>}
+          {story.product && (
+            <button
+              type="button"
+              onClick={() => onOpenProduct(story.product!.id)}
+              className="mb-3 w-full flex items-center gap-2.5 p-1.5 pr-3 rounded-xl bg-white/95 text-neutral-900 text-left shadow-lg hover:bg-white"
+            >
+              <span className="w-11 h-11 rounded-lg overflow-hidden bg-neutral-100 shrink-0">
+                <MediaImage src={story.product.imageUrl} alt="" className="w-full h-full object-cover" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold truncate">{story.product.name}</span>
+                <span className="block text-xs text-neutral-500 truncate">
+                  {story.product.brandName} · <span className="tabular-nums">₹{story.product.priceInr.toLocaleString('en-IN')}</span>
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-violet-700">
+                <ShoppingBag className="w-4 h-4" /> Shop this
+              </span>
+            </button>
+          )}
           {isOwn && (
             <div className="flex items-center justify-between">
               <button type="button" onClick={showViewers} className="inline-flex items-center gap-1.5 text-white text-sm font-semibold">

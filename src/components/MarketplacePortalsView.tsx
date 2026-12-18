@@ -59,6 +59,19 @@ export function MarketplacePortalsView({
     'creator' | 'brand' | 'stylists' | 'community' | 'messages' | 'admin'
   >(initialPortal || 'creator');
   const [statusMsg, setStatusMsg] = useState('');
+
+  /** Admin write: reports the server's error instead of failing silently. Returns false on failure. */
+  const adminAction = async (url: string, init: RequestInit): Promise<boolean> => {
+    try {
+      const res = await authFetch(url, init);
+      if (res.ok) return true;
+      const data = await res.json().catch(() => ({}));
+      setStatusMsg(data.error || (res.status === 403 ? 'Only admins can do that.' : 'That action failed. Please try again.'));
+    } catch {
+      setStatusMsg('Network error. Please try again.');
+    }
+    return false;
+  };
   const [errorMsg, setErrorMsg] = useState('');
 
   const [creatorAnalytics, setCreatorAnalytics] = useState<{
@@ -148,7 +161,6 @@ export function MarketplacePortalsView({
   >([]);
   const [payoutAmount, setPayoutAmount] = useState('500');
   const [payoutMethod, setPayoutMethod] = useState('upi://creator@okaxis');
-  const [convOrderAmount, setConvOrderAmount] = useState('14200');
 
   // Campaign Application form
   const [applyCampaignId, setApplyCampaignId] = useState<number>(0);
@@ -244,6 +256,7 @@ export function MarketplacePortalsView({
     Array<{
       id: number;
       serviceTitle: string;
+      clientUserId: number;
       clientName: string;
       scheduledSlot: string;
       amountInr: number;
@@ -399,24 +412,26 @@ export function MarketplacePortalsView({
       authFetch('/api/v1/agency/clients'),
       authFetch('/api/v1/ads'),
     ]);
+    // A failed or non-JSON response must not take down the whole hub: treat it as empty.
+    const safeJson = (r: Response) => (r.ok ? r.json().catch(() => ({})) : Promise.resolve({}));
     const [co, inv, ea, af, bk, cv, nf, ca, ba, cm, ag, ad] = await Promise.all([
-      collabRes.json(),
-      invRes.json(),
-      earnRes.json(),
-      affRes.json(),
-      bookRes.json(),
-      convRes.json(),
-      notifRes.json(),
-      cAnaRes.json(),
-      bAnaRes.json(),
-      creMeRes.json(),
-      agRes.json(),
-      adsRes.json(),
+      safeJson(collabRes),
+      safeJson(invRes),
+      safeJson(earnRes),
+      safeJson(affRes),
+      safeJson(bookRes),
+      safeJson(convRes),
+      safeJson(notifRes),
+      safeJson(cAnaRes),
+      safeJson(bAnaRes),
+      safeJson(creMeRes),
+      safeJson(agRes),
+      safeJson(adsRes),
     ]);
     setCollaborations(co.collaborations || []);
     setApplications(co.applications || []);
     setInvitations(inv.invitations || []);
-    setEarnings(ea);
+    if (earnRes.ok) setEarnings(ea);
     setAffiliateLinks(af.links || []);
     setBookings(bk.bookings || []);
     setConversations(cv.conversations || []);
@@ -552,20 +567,6 @@ export function MarketplacePortalsView({
     await loadAll();
   };
 
-  const handleRecordAffiliateConversion = async (trackingCode: string) => {
-    const res = await authFetch('/api/v1/affiliates/conversions', {
-      method: 'POST',
-      body: JSON.stringify({ trackingCode, orderAmountInr: Number(convOrderAmount) }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setStatusMsg(
-        `Verified order recorded: Creator earned ₹${data.event.creatorShareInr}, Platform earned ₹${data.event.platformShareInr}.`,
-      );
-      await loadAll();
-    }
-  };
-
   const handleRequestPayout = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -648,10 +649,10 @@ export function MarketplacePortalsView({
       method: 'POST',
       body: JSON.stringify({ reviewRating: 5, reviewText: 'Insightful wardrobe edit.' }),
     });
-    if (res.ok) {
-      setStatusMsg('Session completed and stylist payout credited.');
-      await loadAll();
-    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return setErrorMsg(data.error || 'Could not complete the booking.');
+    setStatusMsg('Session completed and stylist payout credited.');
+    await loadAll();
   };
 
   const handleCreateStylistService = async (e: React.FormEvent) => {
@@ -1346,15 +1347,9 @@ export function MarketplacePortalsView({
                   </p>
                 ) : (
                   <div className="space-y-2.5">
-                    <div className="flex items-center gap-2">
-                      <label className="text-xs shrink-0">Order Value (₹):</label>
-                      <input
-                        type="number"
-                        value={convOrderAmount}
-                        onChange={(e) => setConvOrderAmount(e.target.value)}
-                        className="w-28 px-2 py-1 text-xs font-mono border border-[#D7D0C5] dark:border-zinc-700 rounded bg-transparent"
-                      />
-                    </div>
+                    <p className="text-xs text-[#6E6963] dark:text-zinc-400">
+                      Share a code with your audience. When the brand confirms an order made with it, your commission lands in your earnings.
+                    </p>
                     {affiliateLinks.map((l) => (
                       <div
                         key={l.id}
@@ -1370,10 +1365,10 @@ export function MarketplacePortalsView({
                           </span>
                           <button
                             type="button"
-                            onClick={() => handleRecordAffiliateConversion(l.trackingCode)}
+                            onClick={() => void navigator.clipboard?.writeText(l.trackingCode).then(() => setStatusMsg(`Copied ${l.trackingCode}`))}
                             className="text-violet-700 dark:text-violet-400 font-medium hover:underline"
                           >
-                            Record Order
+                            Copy code
                           </button>
                         </div>
                       </div>
@@ -2331,6 +2326,7 @@ export function MarketplacePortalsView({
                     </p>
                     {b.status === 'confirmed' && (
                       <div className="flex flex-wrap items-center gap-3">
+                        {b.clientUserId === currentUser?.id && (
                         <button
                           type="button"
                           onClick={() => handleCompleteBooking(b.id)}
@@ -2338,6 +2334,7 @@ export function MarketplacePortalsView({
                         >
                           Mark Completed &amp; Leave 5-Star Review
                         </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleCancelBooking(b.id)}
@@ -2625,15 +2622,15 @@ export function MarketplacePortalsView({
                         {v.businessName} · Status: {v.status}
                       </p>
                     </div>
-                    {v.status === 'pending' && (
+                    {v.status === 'pending' && currentUser?.role === 'admin' && (
                       <div className="flex gap-1.5">
                         <button
                           type="button"
                           onClick={async () => {
-                            await authFetch(`/api/v1/admin/verifications/${v.id}/decide`, {
+                            if (!(await adminAction(`/api/v1/admin/verifications/${v.id}/decide`, {
                               method: 'POST',
                               body: JSON.stringify({ decision: 'approved' }),
-                            });
+                            }))) return;
                             await loadAll();
                           }}
                           className="px-2.5 py-1 bg-emerald-700 text-white rounded"
@@ -2643,10 +2640,10 @@ export function MarketplacePortalsView({
                         <button
                           type="button"
                           onClick={async () => {
-                            await authFetch(`/api/v1/admin/verifications/${v.id}/decide`, {
+                            if (!(await adminAction(`/api/v1/admin/verifications/${v.id}/decide`, {
                               method: 'POST',
                               body: JSON.stringify({ decision: 'rejected' }),
-                            });
+                            }))) return;
                             await loadAll();
                           }}
                           className="px-2.5 py-1 border border-[#D7D0C5] rounded"
@@ -2683,10 +2680,10 @@ export function MarketplacePortalsView({
                       <button
                         type="button"
                         onClick={async () => {
-                          await authFetch(`/api/v1/admin/payouts/${p.id}/process`, {
+                          if (!(await adminAction(`/api/v1/admin/payouts/${p.id}/process`, {
                             method: 'POST',
                             body: JSON.stringify({ action: 'paid' }),
-                          });
+                          }))) return;
                           await loadAll();
                         }}
                         className="px-3 py-1 bg-violet-700 text-white rounded"
@@ -2713,10 +2710,10 @@ export function MarketplacePortalsView({
                     defaultValue={s.value}
                     onBlur={async (e) => {
                       if (e.target.value !== s.value) {
-                        await authFetch('/api/v1/admin/settings', {
+                        if (!(await adminAction('/api/v1/admin/settings', {
                           method: 'PUT',
                           body: JSON.stringify({ key: s.key, value: e.target.value }),
-                        });
+                        }))) return;
                         setStatusMsg(`Updated ${s.key} = ${e.target.value}`);
                       }
                     }}
@@ -2747,10 +2744,10 @@ export function MarketplacePortalsView({
                       <button
                         type="button"
                         onClick={async () => {
-                          await authFetch(`/api/v1/admin/reports/${r.id}/resolve`, {
+                          if (!(await adminAction(`/api/v1/admin/reports/${r.id}/resolve`, {
                             method: 'POST',
                             body: JSON.stringify({ status: 'resolved', removeTargetPost: true }),
-                          });
+                          }))) return;
                           await loadAll();
                         }}
                         className="px-2.5 py-1 bg-red-600 text-white rounded shrink-0"
@@ -2785,15 +2782,15 @@ export function MarketplacePortalsView({
                     <p className="text-[#57524C] dark:text-zinc-300">
                       Raised by {d.raisedByName}: {d.reason}
                     </p>
-                    {d.status === 'open' && (
+                    {d.status === 'open' && currentUser?.role === 'admin' && (
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
                           onClick={async () => {
-                            await authFetch(`/api/v1/admin/disputes/${d.id}/resolve`, {
+                            if (!(await adminAction(`/api/v1/admin/disputes/${d.id}/resolve`, {
                               method: 'POST',
                               body: JSON.stringify({ outcome: 'release_creator' }),
-                            });
+                            }))) return;
                             setStatusMsg(`Dispute #${d.id} resolved in favor of creator.`);
                             await loadAll();
                           }}
@@ -2804,10 +2801,10 @@ export function MarketplacePortalsView({
                         <button
                           type="button"
                           onClick={async () => {
-                            await authFetch(`/api/v1/admin/disputes/${d.id}/resolve`, {
+                            if (!(await adminAction(`/api/v1/admin/disputes/${d.id}/resolve`, {
                               method: 'POST',
                               body: JSON.stringify({ outcome: 'refund_brand' }),
-                            });
+                            }))) return;
                             setStatusMsg(`Dispute #${d.id} refunded to brand escrow.`);
                             await loadAll();
                           }}
@@ -2836,14 +2833,14 @@ export function MarketplacePortalsView({
                 <button
                   type="button"
                   onClick={async () => {
-                    await authFetch('/api/v1/admin/settings', {
+                    if (!(await adminAction('/api/v1/admin/settings', {
                       method: 'PUT',
                       body: JSON.stringify({
                         key: 'platform_announcement',
                         value: announcementDraft,
                         description: 'Global editorial announcement banner',
                       }),
-                    });
+                    }))) return;
                     setStatusMsg('Platform announcement banner updated.');
                   }}
                   className="px-3 py-2 bg-violet-700 text-white rounded font-medium shrink-0"
@@ -2890,13 +2887,13 @@ export function MarketplacePortalsView({
                         <button
                           type="button"
                           onClick={async () => {
-                            await authFetch(`/api/v1/admin/tickets/${tk.id}/resolve`, {
+                            if (!(await adminAction(`/api/v1/admin/tickets/${tk.id}/resolve`, {
                               method: 'POST',
                               body: JSON.stringify({
                                 status: 'resolved',
                                 adminReply: ticketReplyDrafts[tk.id] || 'Resolved by FashionVerse Support.',
                               }),
-                            });
+                            }))) return;
                             setStatusMsg(`Ticket #${tk.id} resolved.`);
                             await loadAll();
                           }}
@@ -3074,10 +3071,10 @@ export function MarketplacePortalsView({
                           <select
                             value={u.role}
                             onChange={async (e) => {
-                              await authFetch(`/api/v1/admin/users/${u.id}`, {
+                              if (!(await adminAction(`/api/v1/admin/users/${u.id}`, {
                                 method: 'PATCH',
                                 body: JSON.stringify({ role: e.target.value }),
-                              });
+                              }))) return;
                               await loadAll();
                             }}
                             className="px-2 py-1 border border-[#D7D0C5] dark:border-zinc-700 rounded bg-transparent"
@@ -3095,10 +3092,10 @@ export function MarketplacePortalsView({
                           <button
                             type="button"
                             onClick={async () => {
-                              await authFetch(`/api/v1/admin/users/${u.id}`, {
+                              if (!(await adminAction(`/api/v1/admin/users/${u.id}`, {
                                 method: 'PATCH',
                                 body: JSON.stringify({ isSuspended: !u.isSuspended }),
-                              });
+                              }))) return;
                               await loadAll();
                             }}
                             className="text-violet-700 dark:text-violet-400 hover:underline"

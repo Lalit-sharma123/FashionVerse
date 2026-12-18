@@ -309,13 +309,17 @@ export function AiStylistView({ currentUser, onRequireSignIn }: AiStylistViewPro
           title: `Try-On Note: ${tryOnResult.product.name}`,
           caption: `${tryOnNotes ? `${tryOnNotes}\n\n` : ''}${tryOnResult.previewGuidance.constructiveSuggestions.join(' ')}`,
           imageUrl: tryOnResult.product.imageUrl,
-          category: tryOnResult.product.category || 'Minimal',
+          lookType: 'fit_check',
           status: 'draft',
+          taggedProductIds: [tryOnResult.product.id],
           taggedBrandNames: [tryOnResult.product.brandName].filter(Boolean),
         }),
       });
       if (res.ok) {
         setSavedNotice('Try-on styling notes saved as a Draft Look in your Feed studio.');
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || 'Could not save the draft look.');
       }
     } finally {
       setSavingAction(false);

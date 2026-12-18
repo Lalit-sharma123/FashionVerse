@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Bookmark,
@@ -25,6 +25,15 @@ import { MediaImage } from './MediaImage.tsx';
 import { ShopTheLook } from './ShopTheLook.tsx';
 import { StoriesBar } from './Stories.tsx';
 import { StylePollsStrip } from './StylePolls.tsx';
+import { LookComposer } from './LookComposer.tsx';
+import {
+  COMMENT_PROMPTS,
+  colorSwatch,
+  FASHION_REACTIONS,
+  LOOK_TYPES,
+  OCCASIONS,
+  STYLE_CATEGORIES,
+} from '../lib/fashionSocial.ts';
 
 interface FeedViewProps {
   currentUser: UserProfile | null;
@@ -57,7 +66,7 @@ interface RecommendedCreator {
   isFollowing: boolean;
 }
 
-const CATEGORIES = ['All', 'Streetwear', 'Minimalist', 'Ethnic Couture', 'Tailoring', 'Sustainable'];
+const CATEGORIES = ['All', ...STYLE_CATEGORIES];
 
 /** 1234 -> "1,234", 15300 -> "15.3K", 2100000 -> "2.1M" */
 function compact(n: number | undefined): string {
@@ -95,11 +104,6 @@ function dotsFor(count: number, active: number, video?: string) {
   );
 }
 
-const PRESET_LOOK_IMAGES = [
-  { label: 'Heritage Silk Drape', url: '/src/assets/images/look_festive_silk_1797397570962.jpg' },
-  { label: 'Bandra Street Tailoring', url: '/src/assets/images/look_streetwear_mumbai_1797397570570.jpg' },
-  { label: 'Monochrome Studio Edit', url: '/src/assets/images/look_minimal_monochrome_1797397571025.jpg' },
-];
 
 export function FeedView({
   currentUser,
@@ -114,6 +118,7 @@ export function FeedView({
   const [expandedCaptions, setExpandedCaptions] = useState<Record<number, boolean>>({});
   const [tab, setTab] = useState<'for-you' | 'following' | 'trending' | 'latest' | 'drafts'>('for-you');
   const [category, setCategory] = useState('All');
+  const [lookFilter, setLookFilter] = useState<string>('all');
   const [activeHashtag, setActiveHashtag] = useState('');
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -133,22 +138,6 @@ export function FeedView({
   useEffect(() => {
     if (composeRequest > 0 && currentUser) setComposerOpen(true);
   }, [composeRequest]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [newTitle, setNewTitle] = useState('');
-  const [newCaption, setNewCaption] = useState('');
-  const [newCategory, setNewCategory] = useState('Streetwear');
-  const [newImageUrl, setNewImageUrl] = useState(PRESET_LOOK_IMAGES[0].url);
-  const [newGalleryUrls, setNewGalleryUrls] = useState('');
-  const [newVideoUrl, setNewVideoUrl] = useState('');
-  const [newHashtags, setNewHashtags] = useState('#EditorialEdit, #FashionVerse');
-  const [newMentions, setNewMentions] = useState('');
-  const [newLocation, setNewLocation] = useState('');
-  const [newVisibility, setNewVisibility] = useState<'public' | 'private'>('public');
-  const [newStatus, setNewStatus] = useState<'published' | 'draft' | 'scheduled'>('published');
-  const [newScheduledAt, setNewScheduledAt] = useState('');
-  const [selectedProductIds, setSelectedProductIds] = useState<number[]>([]);
-  const [isSponsored, setIsSponsored] = useState(false);
-  const [sponsorBrandName, setSponsorBrandName] = useState('');
-  const [submittingPost, setSubmittingPost] = useState(false);
 
   // Collection bookmark modal
   const [bookmarkTargetPost, setBookmarkTargetPost] = useState<FeedPost | null>(null);
@@ -159,6 +148,8 @@ export function FeedView({
   const [editTitle, setEditTitle] = useState('');
   const [editCaption, setEditCaption] = useState('');
   const [editCategory, setEditCategory] = useState('Streetwear');
+  const [editLookType, setEditLookType] = useState('ootd');
+  const [editOccasion, setEditOccasion] = useState('');
   const [editHashtags, setEditHashtags] = useState('');
   const [editStatus, setEditStatus] = useState<'published' | 'draft'>('published');
   const [savingEdit, setSavingEdit] = useState(false);
@@ -167,6 +158,7 @@ export function FeedView({
   const [activeCommentPost, setActiveCommentPost] = useState<FeedPost | null>(null);
   const [comments, setComments] = useState<FeedCommentItem[]>([]);
   const [commentText, setCommentText] = useState('');
+  const commentInputRef = useRef<HTMLInputElement>(null);
   const [replyToComment, setReplyToComment] = useState<FeedCommentItem | null>(null);
 
   // Report modal
@@ -186,6 +178,7 @@ export function FeedView({
       const qs = new URLSearchParams({
         tab: tab === 'drafts' && !currentUser ? 'for-you' : tab,
         category,
+        lookType: lookFilter,
         limit: '10',
         offset: String(offset),
       });
@@ -218,7 +211,7 @@ export function FeedView({
       return;
     }
     void loadFeed(false);
-  }, [tab, category, activeHashtag, currentUser?.id]);
+  }, [tab, category, lookFilter, activeHashtag, currentUser?.id]);
 
   const handleLike = async (postId: number) => {
     if (!currentUser) {
@@ -278,10 +271,17 @@ export function FeedView({
     try {
       const res = await authFetch(`/api/v1/posts/${post.id}/bookmark`, {
         method: 'POST',
-        body: JSON.stringify({ collectionName: chosenCollection || 'Saved Looks' }),
+        // Tapping the filled bookmark unsaves; otherwise save to the chosen collection.
+        body: JSON.stringify(
+          post.isBookmarked && !chosenCollection ? { remove: true } : { collectionName: chosenCollection || 'Saved Looks' },
+        ),
       });
-      const data = await res.json();
-      if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setNotice(data.error || 'Could not update your saved looks.');
+        return;
+      }
+      {
         setPosts((prev) =>
           prev.map((p) =>
             p.id === post.id ? { ...p, isBookmarked: data.bookmarked, savesCount: data.savesCount } : p,
@@ -383,7 +383,11 @@ export function FeedView({
     setEditingPost(post);
     setEditTitle(post.title);
     setEditCaption(post.caption);
-    setEditCategory(post.category);
+    setEditCategory(
+      STYLE_CATEGORIES.find((c) => c.toLowerCase() === post.category.toLowerCase()) ?? 'Streetwear',
+    );
+    setEditLookType(post.lookType || 'ootd');
+    setEditOccasion(post.occasion || '');
     setEditHashtags((post.hashtags || []).join(', '));
     setEditStatus(post.status === 'draft' ? 'draft' : 'published');
   };
@@ -404,6 +408,8 @@ export function FeedView({
           title: editTitle,
           caption: editCaption,
           category: editCategory,
+          lookType: editLookType,
+          occasion: editOccasion,
           hashtags,
           status: editStatus,
         }),
@@ -412,6 +418,10 @@ export function FeedView({
         setEditingPost(null);
         setNotice('Look updated.');
         await loadFeed();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || 'Could not update the look.');
+        setEditingPost(null);
       }
     } finally {
       setSavingEdit(false);
@@ -461,79 +471,20 @@ export function FeedView({
     }
   };
 
-  const handleCreatePost = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentUser) {
-      onRequireSignIn();
-      return;
-    }
-    setSubmittingPost(true);
-    try {
-      const hashtags = newHashtags
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((s) => (s.startsWith('#') ? s : `#${s}`));
-
-      const mediaUrls = newGalleryUrls
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-
-      const taggedCreatorUsernames = newMentions
-        .split(',')
-        .map((s) => s.trim().replace(/^@/, ''))
-        .filter(Boolean);
-
-      const res = await authFetch('/api/v1/posts', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: newTitle,
-          caption: newCaption,
-          category: newCategory,
-          imageUrl: newImageUrl,
-          mediaUrls,
-          videoUrl: newVideoUrl.trim(),
-          hashtags,
-          taggedCreatorUsernames,
-          taggedProductIds: selectedProductIds,
-          isSponsored,
-          sponsorBrandName,
-          location: newLocation || currentUser.location,
-          visibility: newVisibility,
-          scheduledAt: newStatus === 'scheduled' && newScheduledAt ? newScheduledAt : null,
-          status: newStatus,
-        }),
-      });
-      if (!res.ok) {
-        const d = await res.json();
-        throw new Error(d.error || 'Could not publish look.');
-      }
-      setComposerOpen(false);
-      setNewTitle('');
-      setNewCaption('');
-      setNewGalleryUrls('');
-      setNewVideoUrl('');
-      setNewMentions('');
-      setNewLocation('');
-      setNewScheduledAt('');
-      setSelectedProductIds([]);
-      setNotice(
-        newStatus === 'draft'
-          ? 'Saved look as draft.'
-          : newStatus === 'scheduled'
-          ? 'Look scheduled for upcoming publication.'
-          : 'Look published to feed (+25 style points).',
-      );
-      if (newStatus === 'draft' || newStatus === 'scheduled') {
-        setTab('drafts');
-      } else {
-        await loadFeed(false);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to publish post.');
-    } finally {
-      setSubmittingPost(false);
+  const handleLookPublished = async (status: 'published' | 'draft' | 'scheduled') => {
+    setComposerOpen(false);
+    setNotice(
+      status === 'draft'
+        ? 'Look saved to your drafts.'
+        : status === 'scheduled'
+        ? 'Look scheduled. It will appear in the feed at the time you picked.'
+        : 'Your look is live (+25 style points).',
+    );
+    if (status === 'published') {
+      if (tab === 'drafts') setTab('latest');
+      else await loadFeed(false);
+    } else {
+      setTab('drafts');
     }
   };
 
@@ -580,7 +531,12 @@ export function FeedView({
     <div className="flex justify-center gap-16">
       {/* Main column */}
       <div className="w-full max-w-[630px] min-w-0">
-        <StoriesBar currentUser={currentUser} onRequireSignIn={onRequireSignIn} onSelectUsername={onSelectUsername} />
+        <StoriesBar
+          currentUser={currentUser}
+          onRequireSignIn={onRequireSignIn}
+          onSelectUsername={onSelectUsername}
+          onOpenShop={onOpenDiscover}
+        />
         <StylePollsStrip currentUser={currentUser} onRequireSignIn={onRequireSignIn} onSelectUsername={onSelectUsername} />
 
         {/* Feed tabs + filters */}
@@ -609,7 +565,25 @@ export function FeedView({
               </button>
             ))}
           </div>
-          <div className="flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex gap-2 overflow-x-auto no-scrollbar" role="group" aria-label="Filter by look type">
+            {[{ id: 'all', label: 'All looks', emoji: '' }, ...LOOK_TYPES].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setLookFilter(t.id)}
+                aria-pressed={lookFilter === t.id}
+                className={`px-3.5 py-1.5 text-[13px] font-medium rounded-full whitespace-nowrap border transition-colors ${
+                  lookFilter === t.id
+                    ? 'bg-violet-700 border-violet-700 text-white'
+                    : 'border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-900'
+                }`}
+              >
+                {t.emoji && <span className="mr-1">{t.emoji}</span>}
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2 overflow-x-auto no-scrollbar" role="group" aria-label="Filter by style">
             {CATEGORIES.map((cat) => (
               <button
                 key={cat}
@@ -630,7 +604,7 @@ export function FeedView({
                 onClick={() => setActiveHashtag('')}
                 className="inline-flex items-center gap-1 px-3.5 py-1.5 text-[13px] font-medium rounded-lg bg-violet-600 text-white whitespace-nowrap"
               >
-                {activeHashtag}
+                #{activeHashtag.replace(/^#/, '')}
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
@@ -681,13 +655,14 @@ export function FeedView({
               <div className="mx-auto mb-4 w-16 h-16 rounded-full border-2 border-neutral-900 dark:border-white flex items-center justify-center">
                 <Plus className="w-8 h-8" strokeWidth={1.5} />
               </div>
-              <p className="text-xl font-bold mb-1">No posts yet</p>
+              <p className="text-xl font-bold mb-1">No looks here yet</p>
               <p className="text-sm text-neutral-500 mb-5">Follow creators, change the filters, or share your first look.</p>
               <button
                 type="button"
                 onClick={() => {
                   setTab('for-you');
                   setCategory('All');
+                  setLookFilter('all');
                   setActiveHashtag('');
                 }}
                 className="text-sm font-semibold text-violet-600 hover:text-violet-800 dark:text-violet-400"
@@ -698,9 +673,11 @@ export function FeedView({
           ) : (
             posts.map((post) => {
               const isOwner = currentUser?.id === post.authorId;
-              const slides = [post.imageUrl, ...(post.mediaUrls || [])].filter(Boolean);
+              const slides = [...new Set([post.imageUrl, ...(post.mediaUrls || [])].filter(Boolean))];
               const activeSlide = Math.min(carouselIdx[post.id] || 0, Math.max(0, slides.length - 1));
               const reactionTotal = Object.values(post.reactionsSummary || {}).reduce((a, b) => a + b, 0);
+              const lookMeta = LOOK_TYPES.find((t) => t.id === post.lookType);
+              const pieces = post.wornPieces ?? [];
               return (
                 <article key={post.id} className="pb-5 mb-5 border-b border-neutral-200 dark:border-neutral-800">
                   {/* Header */}
@@ -749,7 +726,7 @@ export function FeedView({
                       <p className="text-xs text-neutral-500 truncate">
                         {post.isSponsored && post.sponsorBrandName
                           ? `Paid partnership with ${post.sponsorBrandName}`
-                          : post.location || post.category}
+                          : [post.category, post.occasion, post.location].filter(Boolean).join(' · ')}
                         {post.visibility === 'private' ? ' · Followers only' : ''}
                       </p>
                     </div>
@@ -876,11 +853,18 @@ export function FeedView({
                     {heartBurst === post.id && (
                       <Heart className="absolute inset-0 m-auto w-24 h-24 text-white fill-white drop-shadow-lg animate-ping pointer-events-none" />
                     )}
-                    {(post.status === 'draft' || post.status === 'scheduled') && (
-                      <span className="absolute top-3 left-3 px-2.5 py-1 text-xs font-semibold rounded-full bg-black/70 text-white capitalize">
-                        {post.status}
-                      </span>
-                    )}
+                    <div className="absolute top-3 left-3 flex gap-1.5 pointer-events-none">
+                      {lookMeta && (
+                        <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-white/90 text-neutral-900 shadow-sm">
+                          {lookMeta.emoji} {lookMeta.label}
+                        </span>
+                      )}
+                      {(post.status === 'draft' || post.status === 'scheduled') && (
+                        <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-black/70 text-white capitalize">
+                          {post.status}
+                        </span>
+                      )}
+                    </div>
                     {!post.videoUrl && slides.length > 1 && (
                       <>
                         <span className="absolute top-3 right-3 px-2 py-0.5 text-xs font-medium rounded-full bg-black/60 text-white">
@@ -998,15 +982,40 @@ export function FeedView({
                             <button
                               key={tag}
                               type="button"
-                              onClick={() => setActiveHashtag(tag)}
+                              onClick={() => setActiveHashtag(tag.replace(/^#/, ''))}
                               className="mr-1.5 text-sky-800 dark:text-sky-300 hover:underline"
                             >
-                              {tag}
+                              #{tag.replace(/^#/, '')}
                             </button>
                           ))}
                         </span>
                       )}
                     </div>
+
+                    {/* What they're wearing */}
+                    {pieces.length > 0 && (
+                      <div className="mt-2.5">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-500 mb-1">Wearing</p>
+                        <ul className="flex flex-wrap gap-1.5">
+                          {pieces.map((piece, i) => (
+                            <li
+                              key={`${piece.name}-${i}`}
+                              className="inline-flex max-w-full items-center gap-1 px-2.5 py-1 rounded-full bg-neutral-100 dark:bg-neutral-900 text-xs"
+                            >
+                              {piece.color && (
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full ring-1 ring-black/10 dark:ring-white/40 shrink-0"
+                                  style={{ background: colorSwatch(piece.color) }}
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="font-medium truncate">{piece.name}</span>
+                              {piece.brand && <span className="text-neutral-500 whitespace-nowrap">· {piece.brand}</span>}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
 
                     {/* Shop the look */}
                     {post.taggedProducts && post.taggedProducts.length > 0 && (
@@ -1033,8 +1042,8 @@ export function FeedView({
                     )}
 
                     {/* Reactions */}
-                    <div className="mt-2 flex items-center gap-1">
-                      {['🔥', '✨', '💜', '👏'].map((emoji) => {
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5" role="group" aria-label="Rate this look">
+                      {FASHION_REACTIONS.map(({ emoji, label }) => {
                         const count = post.reactionsSummary?.[emoji] || 0;
                         const active = post.myReaction === emoji;
                         return (
@@ -1042,19 +1051,22 @@ export function FeedView({
                             key={emoji}
                             type="button"
                             onClick={() => handleReact(post.id, emoji)}
-                            className={`px-2 py-0.5 rounded-full text-xs transition-colors ${
+                            aria-pressed={active}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-colors ${
                               active
-                                ? 'bg-violet-100 dark:bg-violet-950/60 font-semibold'
-                                : 'hover:bg-neutral-100 dark:hover:bg-neutral-900'
+                                ? 'bg-violet-50 border-violet-300 text-violet-900 font-semibold dark:bg-violet-950/60 dark:border-violet-700 dark:text-violet-100'
+                                : 'border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-900'
                             }`}
-                            aria-label={`React ${emoji}`}
                           >
-                            {emoji}
-                            {count > 0 && <span className="ml-0.5 tabular-nums text-neutral-500">{count}</span>}
+                            <span aria-hidden="true">{emoji}</span>
+                            {label}
+                            {count > 0 && <span className="tabular-nums text-neutral-500">{count}</span>}
                           </button>
                         );
                       })}
-                      {reactionTotal > 0 && <span className="text-xs text-neutral-500 ml-1">{reactionTotal} reactions</span>}
+                      {reactionTotal > 0 && (
+                        <span className="sr-only">{reactionTotal} style reactions</span>
+                      )}
                     </div>
 
                     {post.commentsCount > 0 ? (
@@ -1212,7 +1224,7 @@ export function FeedView({
                         : 'text-sky-800 dark:text-sky-300 hover:underline'
                     }`}
                   >
-                    {item.tag}
+                    #{item.tag}
                     <span className="ml-1 text-xs text-neutral-400 tabular-nums">{compact(item.count)}</span>
                   </button>
                 ))}
@@ -1228,247 +1240,13 @@ export function FeedView({
       </aside>
     </div>
 
-      {/* Create Post Modal */}
-      {composerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-xl bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-6 space-y-5 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h2 className="font-editorial text-2xl font-semibold">Publish Fashion Look</h2>
-              <button
-                type="button"
-                onClick={() => setComposerOpen(false)}
-                className="p-1.5 rounded-md hover:bg-[#EFEAE2] dark:hover:bg-zinc-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreatePost} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium mb-1">Look Title</label>
-                <input
-                  type="text"
-                  required
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="e.g. Tailored Sand Trench for Monsoon Evenings"
-                  className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium mb-1">Editorial Caption</label>
-                <textarea
-                  required
-                  rows={3}
-                  value={newCaption}
-                  onChange={(e) => setNewCaption(e.target.value)}
-                  placeholder="Describe styling proportions, fabrics, and layering notes..."
-                  className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium mb-1">Fashion Category</label>
-                  <select
-                    value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
-                  >
-                    {CATEGORIES.filter((c) => c !== 'All').map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium mb-1">Editorial Look Image</label>
-                  <select
-                    value={newImageUrl}
-                    onChange={(e) => setNewImageUrl(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
-                  >
-                    {PRESET_LOOK_IMAGES.map((img) => (
-                      <option key={img.url} value={img.url}>
-                        {img.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium mb-1">Hashtags (comma-separated)</label>
-                  <input
-                    type="text"
-                    value={newHashtags}
-                    onChange={(e) => setNewHashtags(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium mb-1">Tag Creators (@usernames)</label>
-                  <input
-                    type="text"
-                    value={newMentions}
-                    onChange={(e) => setNewMentions(e.target.value)}
-                    placeholder="@aanya_k, @rohan_mehta"
-                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium mb-1">Location Tag (Optional)</label>
-                  <input
-                    type="text"
-                    value={newLocation}
-                    onChange={(e) => setNewLocation(e.target.value)}
-                    placeholder={currentUser?.location || 'Mumbai, India'}
-                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium mb-1">Extra Gallery Image URLs (Optional)</label>
-                  <input
-                    type="text"
-                    value={newGalleryUrls}
-                    onChange={(e) => setNewGalleryUrls(e.target.value)}
-                    placeholder="Comma-separated image URLs"
-                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium mb-1">Lookbook Video URL (Optional MP4 / Reel)</label>
-                <input
-                  type="url"
-                  value={newVideoUrl}
-                  onChange={(e) => setNewVideoUrl(e.target.value)}
-                  placeholder="https://example.com/runway-reel.mp4"
-                  className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                />
-              </div>
-
-              {products.length > 0 && (
-                <div>
-                  <label className="block text-xs font-medium mb-1.5">Tag Shoppable Products</label>
-                  <div className="flex flex-wrap gap-2">
-                    {products.map((prod) => {
-                      const active = selectedProductIds.includes(prod.id);
-                      return (
-                        <button
-                          key={prod.id}
-                          type="button"
-                          onClick={() =>
-                            setSelectedProductIds((prev) =>
-                              active ? prev.filter((id) => id !== prod.id) : [...prev, prod.id],
-                            )
-                          }
-                          className={`px-2.5 py-1 text-xs rounded-md border transition-colors ${
-                            active
-                              ? 'border-violet-700 bg-violet-700 text-white'
-                              : 'border-[#D7D0C5] dark:border-zinc-700'
-                          }`}
-                        >
-                          {prod.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <label className="inline-flex items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={isSponsored}
-                    onChange={(e) => setIsSponsored(e.target.checked)}
-                  />
-                  Disclose as Sponsored Partnership
-                </label>
-
-                <div className="flex items-center gap-2">
-                  <select
-                    value={newVisibility}
-                    onChange={(e) => setNewVisibility(e.target.value as 'public' | 'private')}
-                    className="px-2.5 py-1.5 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
-                  >
-                    <option value="public">Public</option>
-                    <option value="private">Followers Only</option>
-                  </select>
-
-                  <select
-                    value={newStatus}
-                    onChange={(e) => setNewStatus(e.target.value as 'published' | 'draft' | 'scheduled')}
-                    className="px-3 py-1.5 text-xs rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
-                  >
-                    <option value="published">Publish Now</option>
-                    <option value="draft">Save as Draft</option>
-                    <option value="scheduled">Schedule Post</option>
-                  </select>
-                </div>
-              </div>
-
-              {newStatus === 'scheduled' && (
-                <div>
-                  <label className="block text-xs font-medium mb-1">Scheduled Publish Date &amp; Time</label>
-                  <input
-                    type="datetime-local"
-                    required
-                    value={newScheduledAt}
-                    onChange={(e) => setNewScheduledAt(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                  />
-                </div>
-              )}
-
-              {isSponsored && (
-                <div>
-                  <label className="block text-xs font-medium mb-1">Sponsor Brand Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={sponsorBrandName}
-                    onChange={(e) => setSponsorBrandName(e.target.value)}
-                    placeholder="e.g. Kora Atelier"
-                    className="w-full px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-                  />
-                </div>
-              )}
-
-              <div className="flex justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setComposerOpen(false)}
-                  className="px-4 py-2 text-xs font-medium border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingPost}
-                  className="px-5 py-2 text-xs font-medium bg-violet-700 hover:bg-violet-800 text-white rounded-md disabled:opacity-60"
-                >
-                  {submittingPost
-                    ? 'Saving...'
-                    : newStatus === 'draft'
-                    ? 'Save Draft'
-                    : newStatus === 'scheduled'
-                    ? 'Schedule Look'
-                    : 'Publish Look'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {composerOpen && currentUser && (
+        <LookComposer
+          currentUser={currentUser}
+          products={products}
+          onClose={() => setComposerOpen(false)}
+          onPublished={(status) => void handleLookPublished(status)}
+        />
       )}
 
       {/* Collection Bookmark Picker Modal */}
@@ -1561,11 +1339,37 @@ export function FeedView({
                 <select
                   value={editCategory}
                   onChange={(e) => setEditCategory(e.target.value)}
+                  aria-label="Style" 
                   className="px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
                 >
-                  {CATEGORIES.filter((c) => c !== 'All').map((c) => (
+                  {STYLE_CATEGORIES.map((c) => (
                     <option key={c} value={c}>
                       {c}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={editLookType}
+                  onChange={(e) => setEditLookType(e.target.value)}
+                  aria-label="Look type"
+                  className="px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                >
+                  {LOOK_TYPES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.emoji} {t.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={editOccasion}
+                  onChange={(e) => setEditOccasion(e.target.value)}
+                  aria-label="Occasion"
+                  className="px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                >
+                  <option value="">Any occasion</option>
+                  {OCCASIONS.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
                     </option>
                   ))}
                 </select>
@@ -1610,18 +1414,51 @@ export function FeedView({
       {activeCommentPost && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-lg bg-white dark:bg-[#141418] border border-[#E7E2DA] dark:border-zinc-800 rounded-lg p-6 space-y-4 max-h-[85vh] flex flex-col">
-            <div className="flex items-center justify-between">
-              <h3 className="font-editorial text-xl font-semibold truncate">
-                Comments · {activeCommentPost.title}
-              </h3>
+            <div className="flex items-start gap-3">
+              <span className="w-12 h-[60px] rounded-md overflow-hidden bg-neutral-100 dark:bg-zinc-800 shrink-0">
+                <MediaImage src={activeCommentPost.imageUrl} alt="" className="w-full h-full object-cover" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-violet-700 dark:text-violet-400">
+                  Style talk
+                  {LOOK_TYPES.find((t) => t.id === activeCommentPost.lookType)
+                    ? ` · ${LOOK_TYPES.find((t) => t.id === activeCommentPost.lookType)!.label}`
+                    : ''}
+                </p>
+                <h3 className="font-editorial text-xl font-semibold leading-tight truncate">{activeCommentPost.title}</h3>
+                <p className="text-xs text-neutral-500 truncate">@{activeCommentPost.authorUsername}</p>
+              </div>
               <button
                 type="button"
                 onClick={() => setActiveCommentPost(null)}
                 className="p-1.5 rounded-md hover:bg-[#EFEAE2] dark:hover:bg-zinc-800"
+                aria-label="Close comments"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {(activeCommentPost.wornPieces?.length ?? 0) > 0 && (
+              <div>
+                <p className="text-[11px] text-neutral-500 mb-1">Ask about a piece</p>
+                <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+                  {activeCommentPost.wornPieces!.map((piece, i) => (
+                    <button
+                      key={`${piece.name}-${i}`}
+                      type="button"
+                      onClick={() => {
+                        setCommentText(`Where is the ${piece.name.toLowerCase()} from?`);
+                        commentInputRef.current?.focus();
+                      }}
+                      className="shrink-0 px-2.5 py-1 rounded-full bg-neutral-100 dark:bg-zinc-900 text-xs hover:bg-violet-50 dark:hover:bg-violet-950/50"
+                    >
+                      {piece.name}
+                      {piece.brand ? ` · ${piece.brand}` : ''}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {replyToComment && (
               <div className="flex items-center justify-between px-3 py-1.5 text-xs bg-[#FAF8F5] dark:bg-zinc-900 rounded border border-[#E7E2DA] dark:border-zinc-800">
@@ -1636,30 +1473,55 @@ export function FeedView({
               </div>
             )}
 
-            <form onSubmit={handleAddComment} className="flex gap-2">
-              <input
-                type="text"
-                value={commentText}
-                onChange={(e) => setCommentText(e.target.value)}
-                placeholder={
-                  replyToComment
-                    ? `Reply to @${replyToComment.authorUsername}...`
-                    : 'Share styling feedback...'
-                }
-                className="flex-1 px-3 py-2 text-sm rounded-md border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
-              />
-              <button
-                type="submit"
-                className="px-4 py-2 text-xs font-medium bg-violet-700 text-white rounded-md shrink-0"
-              >
-                Post
-              </button>
+            <form onSubmit={handleAddComment} className="space-y-2">
+              <div className="flex gap-2">
+                <input
+                  ref={commentInputRef}
+                  type="text"
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  maxLength={600}
+                  aria-label="Your comment"
+                  placeholder={
+                    replyToComment
+                      ? `Reply to @${replyToComment.authorUsername}…`
+                      : activeCommentPost.lookType === 'fit_check'
+                      ? 'Give honest fit feedback: proportions, colours, shoes…'
+                      : 'Ask about the look or share a styling idea…'
+                  }
+                  className="flex-1 px-3 py-2 text-sm rounded-full border border-[#D7D0C5] dark:border-zinc-700 bg-transparent"
+                />
+                <button
+                  type="submit"
+                  disabled={!commentText.trim()}
+                  className="px-4 py-2 text-sm font-semibold bg-violet-700 text-white rounded-full shrink-0 disabled:opacity-40"
+                >
+                  Post
+                </button>
+              </div>
+              {!commentText && !replyToComment && (
+                <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
+                  {COMMENT_PROMPTS.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => {
+                        setCommentText(prompt);
+                        commentInputRef.current?.focus();
+                      }}
+                      className="shrink-0 px-2.5 py-1 rounded-full border border-[#E7E2DA] dark:border-zinc-800 text-xs hover:bg-[#FAF8F5] dark:hover:bg-zinc-900"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              )}
             </form>
 
             <div className="flex-1 overflow-y-auto space-y-3 pt-2">
               {topLevelComments.length === 0 ? (
                 <p className="text-xs text-[#6E6963] dark:text-zinc-400 py-6 text-center">
-                  No comments yet. Start the styling conversation.
+                  No comments yet. Ask where something is from, or share how you would style it.
                 </p>
               ) : (
                 topLevelComments.map((c) => {

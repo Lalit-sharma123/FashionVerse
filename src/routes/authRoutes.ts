@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, desc, eq, ilike, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   aiCredits,
@@ -18,6 +18,7 @@ import {
   subscriptionPlans,
   subscriptions,
   supportTickets,
+  userCredentials,
   userSessions,
   users,
   verificationRequests,
@@ -25,8 +26,11 @@ import {
 } from '../db/schema.ts';
 import { optionalAuth, requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { ensureSeeded } from '../services/seedService.ts';
+import { validateIdParams } from '../middleware/params.ts';
+import { isUploadUrl } from '../services/uploadService.ts';
+import { verifyPassword } from '../services/authService.ts';
 
-export const authRouter = Router();
+export const authRouter = validateIdParams(Router());
 
 function computeUserBadges(user: {
   role: string;
@@ -138,10 +142,29 @@ authRouter.put('/me/onboarding', requireAuth, async (req: AuthRequest, res) => {
       accountType,
     } = req.body ?? {};
 
-    const cleanUsername =
-      typeof username === 'string' && username.trim().length >= 3
-        ? username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '')
-        : user.username;
+    let cleanUsername = user.username;
+    if (typeof username === 'string' && username.trim() && username.trim().toLowerCase() !== user.username) {
+      cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+      if (!/^[a-z0-9_]{3,30}$/.test(cleanUsername)) {
+        res.status(400).json({ error: 'Usernames are 3 to 30 letters, numbers or underscores.' });
+        return;
+      }
+    }
+    // Profile images must be our own uploads or bundled looks (an unchanged value is kept as is).
+    const imageField = (v: unknown, current: string): string | null => {
+      if (typeof v !== 'string') return current;
+      const u = v.trim();
+      if (u === current) return current;
+      if (!u) return '';
+      if (isUploadUrl(u) || /^\/src\/assets\/images\/[\w.-]+\.(jpe?g|png|webp)$/i.test(u)) return u.slice(0, 300);
+      return null;
+    };
+    const nextAvatar = imageField(avatarUrl, user.avatarUrl);
+    const nextCover = imageField(coverUrl, user.coverUrl);
+    if (nextAvatar === null || nextCover === null) {
+      res.status(400).json({ error: 'Upload a photo or choose one of the preset portraits.' });
+      return;
+    }
 
     const [updated] = await db
       .update(users)
@@ -152,13 +175,13 @@ authRouter.put('/me/onboarding', requireAuth, async (req: AuthRequest, res) => {
             : user.displayName,
         username: cleanUsername,
         bio: typeof bio === 'string' ? bio.slice(0, 400) : user.bio,
-        avatarUrl: typeof avatarUrl === 'string' && avatarUrl.trim() ? avatarUrl.slice(0, 300) : user.avatarUrl,
-        coverUrl: typeof coverUrl === 'string' ? coverUrl.slice(0, 300) : user.coverUrl,
+        avatarUrl: nextAvatar || user.avatarUrl,
+        coverUrl: nextCover,
         location: typeof location === 'string' ? location.slice(0, 80) : user.location,
         genderPreference:
           typeof genderPreference === 'string' ? genderPreference.slice(0, 40) : user.genderPreference,
         fashionInterests: Array.isArray(fashionInterests)
-          ? fashionInterests.slice(0, 12).map(String)
+          ? fashionInterests.slice(0, 12).map((x) => String(x).slice(0, 40))
           : user.fashionInterests,
         preferredCategories: Array.isArray(preferredCategories)
           ? preferredCategories.slice(0, 12).map(String)
@@ -221,8 +244,12 @@ authRouter.put('/me/onboarding', requireAuth, async (req: AuthRequest, res) => {
 
     res.json({ user: updated });
   } catch (err) {
+    if ((err as { code?: string; cause?: { code?: string } })?.code === '23505' || (err as { cause?: { code?: string } })?.cause?.code === '23505') {
+      res.status(409).json({ error: 'That username is already taken.' });
+      return;
+    }
     console.error('Onboarding update failed:', err);
-    res.status(400).json({ error: 'Could not update profile. Username may already be taken.' });
+    res.status(500).json({ error: 'Could not update your profile.' });
   }
 });
 
@@ -366,9 +393,22 @@ authRouter.get('/profiles/:username', optionalAuth, async (req: AuthRequest, res
     await ensureSeeded();
     const username = String(req.params.username).toLowerCase();
     const [profile] = await db.select().from(users).where(eq(users.username, username)).limit(1);
-    if (!profile) {
+    const viewerIsStaff = req.dbUser?.role === 'admin' || req.dbUser?.role === 'moderator';
+    const hiddenAccount = profile && (profile.isSuspended || !profile.isActive) && req.dbUser?.id !== profile.id && !viewerIsStaff;
+    if (!profile || hiddenAccount) {
       res.status(404).json({ error: 'Profile not found.' });
       return;
+    }
+    if (req.dbUser && req.dbUser.id !== profile.id && !viewerIsStaff) {
+      const [blockedMe] = await db
+        .select({ id: blockedUsers.id })
+        .from(blockedUsers)
+        .where(and(eq(blockedUsers.blockerId, profile.id), eq(blockedUsers.blockedId, req.dbUser.id)))
+        .limit(1);
+      if (blockedMe) {
+        res.status(404).json({ error: 'Profile not found.' });
+        return;
+      }
     }
 
     const [followerRows, followingRows] = await Promise.all([
@@ -391,7 +431,8 @@ authRouter.get('/profiles/:username', optionalAuth, async (req: AuthRequest, res
       isBlocked = Boolean(blk);
     }
 
-    const canViewPrivate = !profile.privacyPrivate || isOwner || isFollowing || req.dbUser?.role === 'admin';
+    const canViewPrivate =
+      !isBlocked && (!profile.privacyPrivate || isOwner || isFollowing || req.dbUser?.role === 'admin');
 
     const allUserPosts = canViewPrivate
       ? await db
@@ -402,9 +443,15 @@ authRouter.get('/profiles/:username', optionalAuth, async (req: AuthRequest, res
           .limit(30)
       : [];
 
+    const now = new Date();
+    const canSeeFollowersOnly = isOwner || isFollowing || viewerIsStaff;
     const visiblePosts = isOwner
       ? allUserPosts
-      : allUserPosts.filter((p) => p.status === 'published');
+      : allUserPosts.filter(
+          (p) =>
+            (p.status === 'published' || (p.status === 'scheduled' && p.scheduledAt && new Date(p.scheduledAt) <= now)) &&
+            (p.visibility !== 'private' || canSeeFollowersOnly),
+        );
 
     const [creatorRows, brandRows, stylistRows, membershipRows, bookmarkRows, wardrobeRows] =
       await Promise.all([
@@ -422,7 +469,8 @@ authRouter.get('/profiles/:username', optionalAuth, async (req: AuthRequest, res
           .from(communityMembers)
           .innerJoin(communities, eq(communityMembers.communityId, communities.id))
           .where(eq(communityMembers.userId, profile.id)),
-        canViewPrivate
+        // Saved collections are personal: only the owner sees them.
+        isOwner
           ? db
               .select({
                 id: posts.id,
@@ -658,6 +706,11 @@ authRouter.post('/users/:id/block', requireAuth, async (req: AuthRequest, res) =
       res.status(400).json({ error: 'Cannot block your own account.' });
       return;
     }
+    const [target] = await db.select({ id: users.id }).from(users).where(eq(users.id, targetId)).limit(1);
+    if (!target) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
 
     const existing = await db
       .select()
@@ -673,7 +726,7 @@ authRouter.post('/users/:id/block', requireAuth, async (req: AuthRequest, res) =
       return;
     }
 
-    await db.insert(blockedUsers).values({ blockerId: user.id, blockedId: targetId });
+    await db.insert(blockedUsers).values({ blockerId: user.id, blockedId: targetId }).onConflictDoNothing();
     // Remove mutual follow edges on block
     await db
       .delete(follows)
@@ -750,6 +803,11 @@ authRouter.post('/me/deactivate', requireAuth, async (req: AuthRequest, res) => 
       .set({ isActive: false, privacyPrivate: true, updatedAt: new Date() })
       .where(eq(users.id, req.dbUser!.id))
       .returning();
+    // Sign out every device; signing in again reactivates the account.
+    await db
+      .update(userCredentials)
+      .set({ sessionVersion: sql`${userCredentials.sessionVersion} + 1`, updatedAt: new Date() })
+      .where(eq(userCredentials.userId, req.dbUser!.id));
     res.json({ deactivated: true, user: updated });
   } catch (err) {
     console.error('Deactivate account error:', err);
@@ -779,6 +837,13 @@ authRouter.delete('/me', requireAuth, async (req: AuthRequest, res) => {
     const user = req.dbUser!;
     if (req.body?.confirmDelete !== true) {
       res.status(400).json({ error: 'Account deletion must be explicitly confirmed.' });
+      return;
+    }
+    // Re-authenticate: a stolen session token alone must not be able to erase the account.
+    const [cred] = await db.select().from(userCredentials).where(eq(userCredentials.userId, user.id)).limit(1);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (cred && !(await verifyPassword(password, cred.passwordHash))) {
+      res.status(401).json({ error: 'Enter your current password to delete the account.' });
       return;
     }
     await db.delete(users).where(eq(users.id, user.id));
@@ -817,6 +882,11 @@ authRouter.post('/users/:id/mute', requireAuth, async (req: AuthRequest, res) =>
       res.status(400).json({ error: 'Cannot mute your own account.' });
       return;
     }
+    const [target] = await db.select({ id: users.id }).from(users).where(eq(users.id, targetId)).limit(1);
+    if (!target) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
 
     const existing = await db
       .select()
@@ -832,7 +902,7 @@ authRouter.post('/users/:id/mute', requireAuth, async (req: AuthRequest, res) =>
       return;
     }
 
-    await db.insert(mutedUsers).values({ muterId: user.id, mutedId: targetId });
+    await db.insert(mutedUsers).values({ muterId: user.id, mutedId: targetId }).onConflictDoNothing();
     res.json({ muted: true });
   } catch (err) {
     console.error('Mute toggle error:', err);

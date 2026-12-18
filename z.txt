@@ -98,3 +98,6 @@ uv run uvicorn app.main:app --reload      # http://localhost:8000
 backend/.env also needs local database and Redis addresses for this. The Docker stack's Postgres and Redis aren't reachable from your machine; see backend/README.md for the local setup.
 
 Signing in with Google only works when you open the site as http://localhost:3000. If you use the machine's IP address, add that IP under Authorized domains in the Firebase console first.
+
+
+

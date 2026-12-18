@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BadgeCheck, Loader2, MessageCircle, Search, Send, SquarePen, X } from 'lucide-react';
+import { ArrowLeft, BadgeCheck, Loader2, MessageCircle, Search, Send, ShoppingBag, SquarePen, X } from 'lucide-react';
 import { authFetch } from '../lib/auth.ts';
-import type { UserProfile } from '../types/fashionverse.ts';
+import { MESSAGE_QUICK_REPLIES } from '../lib/fashionSocial.ts';
+import type { Product, UserProfile } from '../types/fashionverse.ts';
 import { MediaImage } from './MediaImage.tsx';
 
 const THREAD_POLL_MS = 4000;
+/** Placeholder text the API stores when only a post or product is shared. */
+const AUTO_SHARE_TEXT = new Set(['Shared a look', 'Shared a product', 'Shared a Lookbook post', 'Shared a catalog piece']);
 const LIST_POLL_MS = 10000;
 
 interface Member {
@@ -78,6 +81,8 @@ export function MessagesView({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [newOpen, setNewOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
+  const [shopProducts, setShopProducts] = useState<Product[] | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastCountRef = useRef(0);
 
@@ -163,6 +168,14 @@ export function MessagesView({
     }
   }, [thread]);
 
+  useEffect(() => {
+    if (!currentUser || !shopOpen || shopProducts) return;
+    authFetch('/api/v1/products')
+      .then((r) => (r.ok ? r.json() : { products: [] }))
+      .then((d) => setShopProducts(d.products || []))
+      .catch(() => setShopProducts([]));
+  }, [currentUser, shopOpen, shopProducts]);
+
   if (!currentUser) {
     return (
       <div className="flex flex-col items-center justify-center text-center py-24 gap-4">
@@ -186,26 +199,31 @@ export function MessagesView({
   const partner = (c: Conversation): Member =>
     c.members[0] ?? { id: 0, username: c.title, displayName: c.title, avatarUrl: '' };
 
-  const send = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const content = text.trim();
-    if (!activeId || !content || sending) return;
+  const deliver = async (body: { content?: string; sharedProductId?: number }) => {
+    if (!activeId || sending) return;
     setSending(true);
     setError('');
     try {
       const res = await authFetch(`/api/v1/messages/${activeId}`, {
         method: 'POST',
-        body: JSON.stringify({ content }),
+        body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Message not sent.');
-      setText('');
+      if (body.content !== undefined) setText('');
+      setShopOpen(false);
       await Promise.all([loadThread(activeId), loadList()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Message not sent.');
     } finally {
       setSending(false);
     }
+  };
+
+  const send = (e: React.FormEvent) => {
+    e.preventDefault();
+    const content = text.trim();
+    if (content) void deliver({ content });
   };
 
   return (
@@ -311,7 +329,7 @@ export function MessagesView({
                 <div className="flex flex-col items-center gap-2 py-10 text-center">
                   <Avatar src={partner(active).avatarUrl} name={partner(active).displayName} className="w-24 h-24" />
                   <p className="font-semibold">{partner(active).displayName}</p>
-                  <p className="text-sm text-neutral-500">Start the conversation.</p>
+                  <p className="text-sm text-neutral-500">Talk style: ask about a look, or share a piece from the shop.</p>
                 </div>
               )}
               {thread.map((m, i) => {
@@ -339,7 +357,7 @@ export function MessagesView({
                           </p>
                         </div>
                       )}
-                      {m.content && (
+                      {m.content && !(m.sharedPost || m.sharedProduct ? AUTO_SHARE_TEXT.has(m.content) : false) && (
                         <p
                           title={new Date(m.createdAt).toLocaleString()}
                           className={`px-3.5 py-2 text-sm rounded-3xl whitespace-pre-wrap break-words ${
@@ -359,8 +377,63 @@ export function MessagesView({
             </div>
 
             {error && <p className="px-4 pb-1 text-xs text-red-600">{error}</p>}
-            <form onSubmit={send} className="p-4 shrink-0">
+            {shopOpen && (
+              <div className="mx-4 mb-1 p-2 rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                <div className="flex items-center justify-between px-1 pb-1.5">
+                  <p className="text-xs font-semibold">Share a piece from the shop</p>
+                  <button type="button" onClick={() => setShopOpen(false)} aria-label="Close shop picker">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex gap-2 overflow-x-auto no-scrollbar">
+                  {shopProducts === null ? (
+                    <p className="p-2 text-xs text-neutral-500">Loading…</p>
+                  ) : (
+                    shopProducts.slice(0, 30).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={sending}
+                        onClick={() => void deliver({ sharedProductId: p.id })}
+                        className="w-20 shrink-0 text-left rounded-lg p-1 hover:bg-neutral-50 dark:hover:bg-neutral-900 disabled:opacity-50"
+                      >
+                        <span className="block aspect-square rounded-md overflow-hidden bg-neutral-100 dark:bg-neutral-800">
+                          <MediaImage src={p.imageUrl} alt={p.name} className="w-full h-full object-cover" />
+                        </span>
+                        <span className="block mt-1 text-[11px] leading-tight line-clamp-2">{p.name}</span>
+                        <span className="block text-[11px] text-neutral-500 tabular-nums">₹{p.priceInr.toLocaleString('en-IN')}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+            {!text && !shopOpen && (
+              <div className="px-4 flex gap-1.5 overflow-x-auto no-scrollbar" role="group" aria-label="Quick replies">
+                {MESSAGE_QUICK_REPLIES.map((reply) => (
+                  <button
+                    key={reply}
+                    type="button"
+                    onClick={() => setText(reply)}
+                    className="shrink-0 px-3 py-1 rounded-full border border-neutral-200 dark:border-neutral-800 text-xs hover:bg-neutral-50 dark:hover:bg-neutral-900"
+                  >
+                    {reply}
+                  </button>
+                ))}
+              </div>
+            )}
+            <form onSubmit={send} className="p-4 pt-2 shrink-0">
               <div className="flex items-center gap-2 px-4 py-2 rounded-full border border-neutral-300 dark:border-neutral-700">
+                <button
+                  type="button"
+                  onClick={() => setShopOpen((v) => !v)}
+                  aria-expanded={shopOpen}
+                  aria-label="Share a product"
+                  title="Share a product"
+                  className={`-ml-1 p-1 rounded-full ${shopOpen ? 'text-violet-600' : 'text-neutral-500 hover:text-neutral-900 dark:hover:text-white'}`}
+                >
+                  <ShoppingBag className="w-5 h-5" />
+                </button>
                 <input
                   type="text"
                   value={text}

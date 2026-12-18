@@ -77,6 +77,8 @@ export function AccountModal({
   >([]);
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteError, setDeleteError] = useState('');
 
   // Coupon state
   const [couponCode, setCouponCode] = useState('');
@@ -274,12 +276,16 @@ export function AccountModal({
   const handleDeleteAccount = async () => {
     const res = await authFetch('/api/v1/auth/me', {
       method: 'DELETE',
-      body: JSON.stringify({ confirmDelete: true }),
+      body: JSON.stringify({ confirmDelete: true, password: deletePassword }),
     });
     if (res.ok) {
       setConfirmDeleteAccount(false);
+      setDeletePassword('');
       onSignOut();
+      return;
     }
+    const data = await res.json().catch(() => ({}));
+    setDeleteError(data.error || 'Could not delete the account.');
   };
 
   const handleApplyVerification = async (e: React.FormEvent) => {
@@ -915,21 +921,39 @@ export function AccountModal({
                   Delete Account Permanently
                 </button>
               ) : (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    value={deletePassword}
+                    onChange={(e) => {
+                      setDeletePassword(e.target.value);
+                      setDeleteError('');
+                    }}
+                    placeholder="Current password"
+                    aria-label="Current password"
+                    className="px-3 py-1.5 border border-[#D7D0C5] dark:border-zinc-700 rounded-md bg-transparent"
+                  />
                   <button
                     type="button"
                     onClick={handleDeleteAccount}
-                    className="px-3.5 py-1.5 bg-red-700 text-white rounded-md font-medium"
+                    disabled={!deletePassword}
+                    className="px-3.5 py-1.5 bg-red-700 text-white rounded-md font-medium disabled:opacity-50"
                   >
                     Confirm Permanent Deletion
                   </button>
                   <button
                     type="button"
-                    onClick={() => setConfirmDeleteAccount(false)}
+                    onClick={() => {
+                      setConfirmDeleteAccount(false);
+                      setDeletePassword('');
+                      setDeleteError('');
+                    }}
                     className="px-3 py-1.5 border border-[#D7D0C5] dark:border-zinc-700 rounded-md"
                   >
                     Keep Account
                   </button>
+                  {deleteError && <p role="alert" className="w-full text-red-700 dark:text-red-300">{deleteError}</p>}
                 </div>
               )}
             </div>

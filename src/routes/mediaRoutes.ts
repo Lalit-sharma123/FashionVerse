@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import { and, desc, eq, gt, inArray, or } from 'drizzle-orm';
 import { db } from '../db/index.ts';
-import { blockedUsers, follows, stories, storyViews, users } from '../db/schema.ts';
+import { blockedUsers, brands, follows, products, stories, storyViews, users } from '../db/schema.ts';
+import { isStoryKind } from '../lib/fashionSocial.ts';
 import { optionalAuth, requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { UploadError, isUploadUrl, saveImageUpload } from '../services/uploadService.ts';
+import { validateIdParams } from '../middleware/params.ts';
 
-export const mediaRouter = Router();
+export const mediaRouter = validateIdParams(Router());
 
 const STORY_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const MAX_ACTIVE_STORIES = 30;
@@ -82,6 +84,8 @@ mediaRouter.get('/stories/feed', optionalAuth, async (req: AuthRequest, res) => 
         userId: stories.userId,
         mediaUrl: stories.mediaUrl,
         caption: stories.caption,
+        kind: stories.kind,
+        productId: stories.productId,
         createdAt: stories.createdAt,
         expiresAt: stories.expiresAt,
         username: users.username,
@@ -96,6 +100,21 @@ mediaRouter.get('/stories/feed', optionalAuth, async (req: AuthRequest, res) => 
       .limit(500);
 
     const visible = rows.filter((r) => !blocked.has(r.userId));
+    const productIds = [...new Set(visible.map((r) => r.productId).filter((id): id is number => id != null))];
+    const productRows = productIds.length
+      ? await db
+          .select({
+            id: products.id,
+            name: products.name,
+            priceInr: products.priceInr,
+            imageUrl: products.imageUrl,
+            brandName: brands.name,
+          })
+          .from(products)
+          .innerJoin(brands, eq(products.brandId, brands.id))
+          .where(inArray(products.id, productIds))
+      : [];
+    const productById = new Map(productRows.map((p) => [p.id, p]));
     const seen = new Set<number>();
     if (viewer && visible.length) {
       const views = await db
@@ -117,7 +136,16 @@ mediaRouter.get('/stories/feed', optionalAuth, async (req: AuthRequest, res) => 
       number,
       {
         user: { id: number; username: string; displayName: string; avatarUrl: string; isVerified: boolean };
-        stories: Array<{ id: number; mediaUrl: string; caption: string; createdAt: Date; expiresAt: Date; seen: boolean }>;
+        stories: Array<{
+          id: number;
+          mediaUrl: string;
+          caption: string;
+          kind: string;
+          product: { id: number; name: string; priceInr: number; imageUrl: string; brandName: string } | null;
+          createdAt: Date;
+          expiresAt: Date;
+          seen: boolean;
+        }>;
       }
     >();
     for (const r of visible) {
@@ -139,6 +167,8 @@ mediaRouter.get('/stories/feed', optionalAuth, async (req: AuthRequest, res) => 
         id: r.id,
         mediaUrl: r.mediaUrl,
         caption: r.caption,
+        kind: r.kind,
+        product: (r.productId != null && productById.get(r.productId)) || null,
         createdAt: r.createdAt,
         expiresAt: r.expiresAt,
         seen: viewer?.id === r.userId || seen.has(r.id),
@@ -166,9 +196,13 @@ mediaRouter.get('/stories/feed', optionalAuth, async (req: AuthRequest, res) => 
 });
 
 mediaRouter.post('/stories', requireAuth, async (req: AuthRequest, res) => {
-  const { mediaUrl, caption } = req.body ?? {};
+  const { mediaUrl, caption, kind, productId } = req.body ?? {};
   if (!isUploadUrl(mediaUrl)) {
     res.status(400).json({ error: 'Upload the photo first, then send its URL.' });
+    return;
+  }
+  if (kind !== undefined && !isStoryKind(kind)) {
+    res.status(400).json({ error: 'Pick a story type: OOTD, fit check, new in, style tip or behind the seams.' });
     return;
   }
   try {
@@ -181,12 +215,26 @@ mediaRouter.post('/stories', requireAuth, async (req: AuthRequest, res) => {
       res.status(429).json({ error: `You can have at most ${MAX_ACTIVE_STORIES} active stories.` });
       return;
     }
+    let taggedProductId: number | null = null;
+    if (productId !== undefined && productId !== null && productId !== '') {
+      const pid = Number(productId);
+      const [found] = Number.isInteger(pid)
+        ? await db.select({ id: products.id }).from(products).where(eq(products.id, pid)).limit(1)
+        : [];
+      if (!found) {
+        res.status(400).json({ error: 'That product is no longer in the shop.' });
+        return;
+      }
+      taggedProductId = found.id;
+    }
     const [story] = await db
       .insert(stories)
       .values({
         userId: user.id,
         mediaUrl,
         caption: typeof caption === 'string' ? caption.trim().slice(0, 200) : '',
+        kind: isStoryKind(kind) ? kind : 'ootd',
+        productId: taggedProductId,
         expiresAt: new Date(Date.now() + STORY_LIFETIME_MS),
       })
       .returning();

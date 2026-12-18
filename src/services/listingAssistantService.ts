@@ -264,7 +264,13 @@ export async function suggestListing(params: {
       suggestions = merged;
       source = 'model';
       if (usedImage) photoIssues.push(...photoChecks(listing, suggestions.category, raw.photo));
-      await consumeAiCredit(userId, 1).catch(() => undefined);
+      try {
+        await consumeAiCredit(userId, 1);
+      } catch {
+        // Ran out of credits while the model was answering (parallel requests): don't hand out the AI copy for free.
+        notes.push('You are out of AI credits, so these suggestions come from the built-in rules. Top up credits for AI-written copy.');
+        throw new DiscardedAnswer();
+      }
       await logAiRequest(userId, 'listing_assistant', 1, `Listing: ${listing.name}`, { source, title: suggestions.name }).catch(() => undefined);
     } catch (err) {
       if (!(err instanceof DiscardedAnswer)) {
@@ -422,6 +428,24 @@ export function validateChanges(body: unknown): ListingChanges {
 }
 
 const SNAPSHOT_KEYS = ['name', 'description', 'category', 'colors', 'sizes', 'tags', 'attributes'] as const;
+
+/** Restore a stored "before" snapshot. It was the live listing, so it skips the
+ *  minimum-length rules that new edits must meet, but keeps the type checks. */
+export function restoreSnapshot(before: unknown): ListingChanges {
+  const out: ListingChanges = {};
+  if (!before || typeof before !== 'object' || Array.isArray(before)) return out;
+  const b = before as Record<string, unknown>;
+  if (typeof b.name === 'string') out.name = b.name.slice(0, 200);
+  if (typeof b.description === 'string') out.description = b.description.slice(0, 5000);
+  if (typeof b.category === 'string') out.category = b.category.slice(0, 60);
+  for (const key of ['colors', 'sizes', 'tags'] as const) {
+    if (Array.isArray(b[key])) out[key] = (b[key] as unknown[]).map((x) => String(x)).slice(0, 50);
+  }
+  if (b.attributes && typeof b.attributes === 'object' && !Array.isArray(b.attributes)) {
+    try { out.attributes = cleanAttributes(b.attributes); } catch { /* keep the rest */ }
+  }
+  return out;
+}
 
 export function snapshot(p: ProductRow, keys: readonly string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};

@@ -1,22 +1,24 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, gte, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { aiCredits, aiRequests } from '../db/schema.ts';
 import { generateJson } from './llmClient.ts';
 
-export async function consumeAiCredit(userId: number, cost = 1): Promise<number> {
-  const existing = await db.select().from(aiCredits).where(eq(aiCredits.userId, userId)).limit(1);
-  if (existing.length === 0) {
-    const [created] = await db
-      .insert(aiCredits)
-      .values({ userId, balance: 25, monthlyUsed: 0 })
-      .returning();
-    if (created.balance < cost) {
-      throw new Error('Insufficient AI credits. Please upgrade your plan or purchase a credit pack.');
-    }
-  } else if (existing[0].balance < cost) {
-    throw new Error('Insufficient AI credits. Please upgrade your plan or purchase a credit pack.');
-  }
+/** Starter balance for an account that has never used AI. */
+export const STARTER_AI_CREDITS = 25;
 
+export class InsufficientCreditsError extends Error {
+  constructor() {
+    super('Insufficient AI credits. Please upgrade your plan or purchase a credit pack.');
+  }
+}
+
+/**
+ * Take `cost` credits in one conditional UPDATE, so parallel requests can never push the balance below zero.
+ * Returns the remaining balance, or throws InsufficientCreditsError.
+ */
+export async function consumeAiCredit(userId: number, cost = 1): Promise<number> {
+  // First use: create the starter row. Safe if two first requests race (unique user_id).
+  await db.insert(aiCredits).values({ userId, balance: STARTER_AI_CREDITS, monthlyUsed: 0 }).onConflictDoNothing();
   const [updated] = await db
     .update(aiCredits)
     .set({
@@ -24,10 +26,36 @@ export async function consumeAiCredit(userId: number, cost = 1): Promise<number>
       monthlyUsed: sql`${aiCredits.monthlyUsed} + ${cost}`,
       updatedAt: new Date(),
     })
-    .where(eq(aiCredits.userId, userId))
+    .where(and(eq(aiCredits.userId, userId), gte(aiCredits.balance, cost)))
     .returning();
-
+  if (!updated) throw new InsufficientCreditsError();
   return updated.balance;
+}
+
+/** Give credits back after a reserved AI call failed. */
+export async function refundAiCredit(userId: number, cost = 1): Promise<void> {
+  await db
+    .update(aiCredits)
+    .set({
+      balance: sql`${aiCredits.balance} + ${cost}`,
+      monthlyUsed: sql`GREATEST(0, ${aiCredits.monthlyUsed} - ${cost})`,
+      updatedAt: new Date(),
+    })
+    .where(eq(aiCredits.userId, userId));
+}
+
+/**
+ * Reserve credits before calling the model, run it, and refund if it fails.
+ * Users without credits are refused before any GPU time is spent.
+ */
+export async function withAiCredits<T>(userId: number, cost: number, run: () => Promise<T>): Promise<{ result: T; remainingCredits: number }> {
+  const remainingCredits = await consumeAiCredit(userId, cost);
+  try {
+    return { result: await run(), remainingCredits };
+  } catch (err) {
+    await refundAiCredit(userId, cost).catch((refundErr) => console.error('AI credit refund failed:', refundErr));
+    throw err;
+  }
 }
 
 export async function logAiRequest(

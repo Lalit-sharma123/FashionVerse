@@ -10,6 +10,7 @@ import {
   timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 
 // ==========================================
 // 1. IDENTITY, PROFILES & RBAC
@@ -83,7 +84,7 @@ export const verificationRequests = pgTable('verification_requests', {
   portfolioUrl: text('portfolio_url').default('').notNull(),
   notes: text('notes').default('').notNull(),
   status: text('status').default('pending').notNull(), // pending | approved | rejected
-  reviewedByUserId: integer('reviewed_by_user_id').references(() => users.id),
+  reviewedByUserId: integer('reviewed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -113,6 +114,13 @@ export const posts = pgTable('posts', {
   mediaUrls: jsonb('media_urls').$type<string[]>().default([]).notNull(),
   videoUrl: text('video_url').default('').notNull(),
   category: text('category').default('Streetwear').notNull(),
+  // Fashion-first metadata: what kind of look this is, what it was worn for and the pieces in it.
+  lookType: text('look_type').default('ootd').notNull(), // ootd | fit_check | style_tip | haul | grwm | thrift_find
+  occasion: text('occasion').default('').notNull(),
+  wornPieces: jsonb('worn_pieces')
+    .$type<Array<{ name: string; brand: string; category: string; color: string; productId?: number }>>()
+    .default([])
+    .notNull(),
   hashtags: jsonb('hashtags').$type<string[]>().default([]).notNull(),
   taggedProductIds: jsonb('tagged_product_ids').$type<number[]>().default([]).notNull(),
   taggedCreatorUsernames: jsonb('tagged_creator_usernames').$type<string[]>().default([]).notNull(),
@@ -276,7 +284,7 @@ export const communities = pgTable('communities', {
   category: text('category').notNull(),
   rules: text('rules').default('Be respectful, constructive, and credit original creators.').notNull(),
   isPrivate: boolean('is_private').default(false).notNull(),
-  creatorId: integer('creator_id').references(() => users.id),
+  creatorId: integer('creator_id').references(() => users.id, { onDelete: 'set null' }),
   membersCount: integer('members_count').default(1).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
@@ -341,7 +349,7 @@ export const communityJoinRequests = pgTable(
       .notNull(),
     message: text('message').default('').notNull(),
     status: text('status').default('pending').notNull(), // pending | approved | rejected
-    reviewedByUserId: integer('reviewed_by_user_id').references(() => users.id),
+    reviewedByUserId: integer('reviewed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => [uniqueIndex('community_join_req_unique').on(table.communityId, table.userId)],
@@ -666,7 +674,7 @@ export const disputes = pgTable('disputes', {
   status: text('status').default('open').notNull(), // open | resolved
   resolutionNotes: text('resolution_notes').default('').notNull(),
   outcome: text('outcome').default('none').notNull(), // none | release_creator | refund_brand
-  resolvedByUserId: integer('resolved_by_user_id').references(() => users.id),
+  resolvedByUserId: integer('resolved_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -745,20 +753,33 @@ export const agencyClients = pgTable(
       .references(() => brands.id, { onDelete: 'cascade' })
       .notNull(),
     retainerInr: integer('retainer_inr').default(25000).notNull(),
-    status: text('status').default('active').notNull(), // active | paused
+    status: text('status').default('active').notNull(), // active | pending (awaiting brand owner) | declined | paused
     notes: text('notes').default('').notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => [uniqueIndex('agency_clients_unique').on(table.agencyUserId, table.brandId)],
 );
 
-export const ledgerAccounts = pgTable('ledger_accounts', {
-  id: serial('id').primaryKey(),
-  userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
-  accountType: text('account_type').notNull(), // creator_payable | stylist_payable | brand_billing | platform_revenue | escrow
-  currency: text('currency').default('INR').notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+export const ledgerAccounts = pgTable(
+  'ledger_accounts',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    accountType: text('account_type').notNull(), // creator_payable | stylist_payable | brand_billing | platform_revenue | escrow
+    currency: text('currency').default('INR').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    // One account per user and type, so balances can never be split across duplicates.
+    uniqueIndex('ledger_accounts_user_type_unique')
+      .on(table.userId, table.accountType)
+      .where(sql`${table.userId} IS NOT NULL`),
+    // One shared escrow and one platform revenue account. (Accounts orphaned by deleted users also have a null user.)
+    uniqueIndex('ledger_accounts_system_type_unique')
+      .on(table.accountType)
+      .where(sql`${table.userId} IS NULL AND ${table.accountType} IN ('escrow', 'platform_revenue')`),
+  ],
+);
 
 export const ledgerEntries = pgTable('ledger_entries', {
   id: serial('id').primaryKey(),
@@ -783,7 +804,7 @@ export const payoutRequests = pgTable('payout_requests', {
   amountInr: integer('amount_inr').notNull(),
   payoutMethod: text('payout_method').notNull(),
   status: text('status').default('pending').notNull(), // pending | approved | paid | rejected
-  processedByUserId: integer('processed_by_user_id').references(() => users.id),
+  processedByUserId: integer('processed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -921,7 +942,7 @@ export const reports = pgTable('reports', {
   reason: text('reason').notNull(),
   status: text('status').default('open').notNull(), // open | resolved | dismissed
   resolutionNotes: text('resolution_notes').default('').notNull(),
-  resolvedByUserId: integer('resolved_by_user_id').references(() => users.id),
+  resolvedByUserId: integer('resolved_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -936,7 +957,7 @@ export const supportTickets = pgTable('support_tickets', {
   message: text('message').notNull(),
   status: text('status').default('open').notNull(), // open | in_progress | resolved
   adminReply: text('admin_reply').default('').notNull(),
-  resolvedByUserId: integer('resolved_by_user_id').references(() => users.id),
+  resolvedByUserId: integer('resolved_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -946,13 +967,13 @@ export const platformSettings = pgTable('platform_settings', {
   key: text('key').notNull().unique(),
   value: text('value').notNull(),
   description: text('description').default('').notNull(),
-  updatedByUserId: integer('updated_by_user_id').references(() => users.id),
+  updatedByUserId: integer('updated_by_user_id').references(() => users.id, { onDelete: 'set null' }),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
 export const auditLogs = pgTable('audit_logs', {
   id: serial('id').primaryKey(),
-  actorUserId: integer('actor_user_id').references(() => users.id),
+  actorUserId: integer('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
   action: text('action').notNull(),
   entityType: text('entity_type').notNull(),
   entityId: text('entity_id').notNull(),
@@ -1000,6 +1021,8 @@ export const stories = pgTable(
       .notNull(),
     mediaUrl: text('media_url').notNull(),
     caption: text('caption').default('').notNull(),
+    kind: text('kind').default('ootd').notNull(), // ootd | fit_check | new_in | style_tip | behind_seams
+    productId: integer('product_id').references(() => products.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     expiresAt: timestamp('expires_at').notNull(),
   },

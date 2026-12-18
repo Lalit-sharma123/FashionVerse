@@ -4,8 +4,9 @@ import { db } from '../db/index.ts';
 import { blockedUsers, brands, follows, products, stylePolls, stylePollVotes, users } from '../db/schema.ts';
 import { optionalAuth, requireAuth, type AuthRequest, type DbUser } from '../middleware/auth.ts';
 import { isUploadUrl } from '../services/uploadService.ts';
+import { validateIdParams } from '../middleware/params.ts';
 
-export const pollRouter = Router();
+export const pollRouter = validateIdParams(Router());
 
 const MAX_ACTIVE_POLLS = 10;
 const FEED_SIZE = 20;

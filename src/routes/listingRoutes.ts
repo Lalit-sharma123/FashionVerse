@@ -25,11 +25,13 @@ import {
   syncFitSpec,
   toListing,
   validateChanges,
+  restoreSnapshot,
   type ListingChanges,
 } from '../services/listingAssistantService.ts';
 import { UploadError, isUploadUrl, saveImageUpload } from '../services/uploadService.ts';
+import { validateIdParams } from '../middleware/params.ts';
 
-export const listingRouter = Router();
+export const listingRouter = validateIdParams(Router());
 
 const suggestLimiter = createRateLimiter({ name: 'listing_assistant', windowMs: 60_000, maxRequests: 15 });
 
@@ -146,7 +148,11 @@ listingRouter.post('/products/:id/listing-undo', requireAuth, async (req: AuthRe
       res.status(404).json({ error: 'There is no published change to undo.' });
       return;
     }
-    const restore = validateChanges(last.before);
+    const restore = restoreSnapshot(last.before);
+    if (Object.keys(restore).length === 0) {
+      res.status(409).json({ error: 'That change cannot be undone.' });
+      return;
+    }
     const updated = await db.transaction(async (tx) => {
       const [row] = await tx.update(products).set(restore).where(eq(products.id, loaded.product.id)).returning();
       await tx.delete(listingRevisions).where(and(eq(listingRevisions.id, last.id), eq(listingRevisions.productId, loaded.product.id)));
@@ -233,6 +239,10 @@ listingRouter.post('/listing-assistant/draft', requireAuth, suggestLimiter, asyn
       res.status(403).json({ error: 'Register a brand before adding products.' });
       return;
     }
+    if (!(Number(body.priceInr) > 0)) {
+      res.status(400).json({ error: 'Enter the price in rupees.' });
+      return;
+    }
     let imageUrl = typeof body.imageUrl === 'string' && isUploadUrl(body.imageUrl) ? body.imageUrl : '';
     if (body.imageData) imageUrl = await saveImageUpload(body.imageData);
     const listing = draftInput(body, brand.name, imageUrl);
@@ -285,7 +295,11 @@ listingRouter.post('/listing-assistant/products', requireAuth, async (req: AuthR
       return;
     }
     const imageUrl = typeof body.imageUrl === 'string' && isUploadUrl(body.imageUrl) ? body.imageUrl : '';
-    const merchantUrl = typeof body.merchantUrl === 'string' && /^https:\/\/[^\s]+$/.test(body.merchantUrl) ? body.merchantUrl.slice(0, 500) : undefined;
+    if (typeof body.merchantUrl === 'string' && body.merchantUrl.trim() && !/^https:\/\/[^\s]+$/.test(body.merchantUrl.trim())) {
+      res.status(400).json({ error: 'The store link must start with https://' });
+      return;
+    }
+    const merchantUrl = typeof body.merchantUrl === 'string' && body.merchantUrl.trim() ? body.merchantUrl.trim().slice(0, 500) : undefined;
     const [created] = await db
       .insert(products)
       .values({

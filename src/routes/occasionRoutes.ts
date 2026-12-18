@@ -14,8 +14,9 @@ import {
   generatePlan,
   todayIso,
 } from '../services/occasionService.ts';
+import { validateIdParams } from '../middleware/params.ts';
 
-export const occasionRouter = Router();
+export const occasionRouter = validateIdParams(Router());
 
 const MAX_PLANS_PER_USER = 100;
 
@@ -226,6 +227,11 @@ occasionRouter.patch('/occasion-plans/:id', requireAuth, async (req: AuthRequest
       .set(changes)
       .where(and(eq(occasionPlans.id, id), eq(occasionPlans.userId, req.dbUser!.id)))
       .returning();
+    if (!updated) {
+      // The plan was deleted while we were working on it.
+      res.status(404).json({ error: 'Plan not found.' });
+      return;
+    }
     res.json({ plan: await expandPlan(updated) });
   } catch (err) {
     console.error('Update occasion plan error:', err);
@@ -287,6 +293,11 @@ occasionRouter.post('/occasion-plans/:id/generate', requireAuth, async (req: Aut
       .set({ plan: generated as unknown as Record<string, unknown>, updatedAt: new Date() })
       .where(and(eq(occasionPlans.id, id), eq(occasionPlans.userId, user.id)))
       .returning();
+    if (!updated) {
+      // The plan was deleted while we were working on it.
+      res.status(404).json({ error: 'Plan not found.' });
+      return;
+    }
     res.json({ plan: await expandPlan(updated) });
   } catch (err) {
     console.error('Generate occasion plan error:', err);
