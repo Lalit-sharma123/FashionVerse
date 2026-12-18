@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { count, desc, eq, sql } from 'drizzle-orm';
+import { and, count, desc, eq, sql } from 'drizzle-orm';
+import { ROLE_PERMISSIONS } from '../lib/rbac.ts';
 import { db } from '../db/index.ts';
 import {
   adCampaigns,
@@ -24,9 +25,15 @@ import {
   verificationRequests,
 } from '../db/schema.ts';
 import { requireAuth, requirePermission, type AuthRequest } from '../middleware/auth.ts';
-import { getOrCreateLedgerAccount, recordBalancedLedgerTransfer } from '../services/ledgerService.ts';
+import {
+  getLedgerBalance,
+  getOrCreateLedgerAccount,
+  lockLedgerAccount,
+  recordBalancedLedgerTransfer,
+} from '../services/ledgerService.ts';
+import { validateIdParams } from '../middleware/params.ts';
 
-export const adminRouter = Router();
+export const adminRouter = validateIdParams(Router());
 
 adminRouter.use(requireAuth);
 
@@ -61,24 +68,26 @@ adminRouter.get('/overview', requirePermission('moderation:act'), async (_req, r
     ]);
 
     const platformRevAcc = await getOrCreateLedgerAccount(null, 'platform_revenue');
-    const revEntries = await db
+    // Sum the whole account in SQL (not just the latest entries) so the total is always right.
+    const bySource = await db
+      .select({
+        referenceType: ledgerEntries.referenceType,
+        credits: sql<number>`coalesce(sum(case when ${ledgerEntries.direction} = 'credit' then ${ledgerEntries.amountInr} else 0 end), 0)::bigint`,
+        debits: sql<number>`coalesce(sum(case when ${ledgerEntries.direction} = 'debit' then ${ledgerEntries.amountInr} else 0 end), 0)::bigint`,
+      })
+      .from(ledgerEntries)
+      .where(eq(ledgerEntries.accountId, platformRevAcc.id))
+      .groupBy(ledgerEntries.referenceType);
+
+    const recentRevenue = await db
       .select()
       .from(ledgerEntries)
       .where(eq(ledgerEntries.accountId, platformRevAcc.id))
       .orderBy(desc(ledgerEntries.createdAt))
-      .limit(50);
+      .limit(12);
 
-    const totalRevenueInr = revEntries.reduce(
-      (sum, e) => sum + (e.direction === 'credit' ? e.amountInr : -e.amountInr),
-      0,
-    );
-
-    const revenueBySource = revEntries.reduce<Record<string, number>>((acc, e) => {
-      if (e.direction === 'credit') {
-        acc[e.referenceType] = (acc[e.referenceType] || 0) + e.amountInr;
-      }
-      return acc;
-    }, {});
+    const totalRevenueInr = bySource.reduce((sum, r) => sum + Number(r.credits) - Number(r.debits), 0);
+    const revenueBySource = Object.fromEntries(bySource.map((r) => [r.referenceType, Number(r.credits)]));
 
     res.json({
       metrics: {
@@ -98,7 +107,7 @@ adminRouter.get('/overview', requirePermission('moderation:act'), async (_req, r
         totalPlatformRevenueInr: totalRevenueInr,
       },
       revenueBySource,
-      recentRevenueEntries: revEntries.slice(0, 12),
+      recentRevenueEntries: recentRevenue,
     });
   } catch (err) {
     console.error('Admin overview error:', err);
@@ -120,6 +129,14 @@ adminRouter.patch('/users/:id', requirePermission('admin:full'), async (req: Aut
   try {
     const targetId = Number(req.params.id);
     const { role, isVerified, isSuspended } = req.body ?? {};
+    if (role !== undefined && !(typeof role === 'string' && role in ROLE_PERMISSIONS)) {
+      res.status(400).json({ error: `Role must be one of: ${Object.keys(ROLE_PERMISSIONS).join(', ')}.` });
+      return;
+    }
+    if (targetId === req.dbUser!.id && ((role !== undefined && role !== 'admin') || isSuspended === true)) {
+      res.status(400).json({ error: "You can't demote or suspend your own admin account." });
+      return;
+    }
 
     const [existing] = await db.select().from(users).where(eq(users.id, targetId)).limit(1);
     if (!existing) {
@@ -201,13 +218,20 @@ adminRouter.post(
       const [updated] = await db
         .update(verificationRequests)
         .set({ status: decision, reviewedByUserId: req.dbUser!.id })
-        .where(eq(verificationRequests.id, id))
+        .where(and(eq(verificationRequests.id, id), eq(verificationRequests.status, 'pending')))
         .returning();
+      if (!updated) {
+        res.status(409).json({ error: `This request was already ${verif.status}.` });
+        return;
+      }
 
       if (decision === 'approved') {
+        const [target] = await db.select({ role: users.role }).from(users).where(eq(users.id, verif.userId)).limit(1);
+        // Never lower a staff account's role through an old verification request.
+        const keepRole = target && ['admin', 'moderator'].includes(target.role);
         await db
           .update(users)
-          .set({ role: verif.targetRole, isVerified: true, updatedAt: new Date() })
+          .set({ role: keepRole ? target.role : verif.targetRole, isVerified: true, updatedAt: new Date() })
           .where(eq(users.id, verif.userId));
 
         if (verif.targetRole === 'brand') {
@@ -349,73 +373,87 @@ adminRouter.post(
         return;
       }
       const [brand] = await db.select().from(brands).where(eq(brands.id, collab.brandId)).limit(1);
-      const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow');
-
-      if (outcome === 'release_creator') {
-        const feeInr = Math.round((collab.agreedAmountInr * collab.platformFeePct) / 100);
-        const creatorInr = collab.agreedAmountInr - feeInr;
-        const creatorAcc = await getOrCreateLedgerAccount(collab.creatorId, 'creator_payable');
-        const platformAcc = await getOrCreateLedgerAccount(null, 'platform_revenue');
-
-        await recordBalancedLedgerTransfer({
-          debitAccountId: escrowAcc.id,
-          creditAccountId: creatorAcc.id,
-          amountInr: creatorInr,
-          referenceType: 'campaign',
-          referenceId: String(collab.id),
-          description: `Dispute Released to Creator (Collab #${collab.id})`,
-          idempotencyKey: `dispute_creator_${dispute.id}`,
-        });
-
-        if (feeInr > 0) {
-          await recordBalancedLedgerTransfer({
-            debitAccountId: escrowAcc.id,
-            creditAccountId: platformAcc.id,
-            amountInr: feeInr,
-            referenceType: 'campaign',
-            referenceId: String(collab.id),
-            description: `Dispute Platform Fee (Collab #${collab.id})`,
-            idempotencyKey: `dispute_fee_${dispute.id}`,
-          });
-        }
-
-        await db
-          .update(collaborations)
-          .set({ status: 'completed', updatedAt: new Date() })
-          .where(eq(collaborations.id, collab.id));
-      } else {
-        const brandBilling = await getOrCreateLedgerAccount(brand.ownerUserId, 'brand_billing');
-        await recordBalancedLedgerTransfer({
-          debitAccountId: escrowAcc.id,
-          creditAccountId: brandBilling.id,
-          amountInr: collab.agreedAmountInr,
-          referenceType: 'campaign',
-          referenceId: String(collab.id),
-          description: `Dispute Refunded to Brand (Collab #${collab.id})`,
-          idempotencyKey: `dispute_refund_${dispute.id}`,
-        });
-
-        await db
-          .update(campaigns)
-          .set({ spentInr: sql`GREATEST(0, ${campaigns.spentInr} - ${collab.agreedAmountInr})` })
-          .where(eq(campaigns.id, collab.campaignId));
-
-        await db
-          .update(collaborations)
-          .set({ status: 'cancelled', updatedAt: new Date() })
-          .where(eq(collaborations.id, collab.id));
+      if (!brand) {
+        res.status(404).json({ error: 'Brand for this collaboration no longer exists.' });
+        return;
       }
 
-      const [updated] = await db
-        .update(disputes)
-        .set({
-          status: 'resolved',
-          outcome,
-          resolutionNotes: resolutionNotes.slice(0, 500),
-          resolvedByUserId: req.dbUser!.id,
-        })
-        .where(eq(disputes.id, id))
-        .returning();
+      // Claim the dispute first, then move escrow, all in one transaction: two admins choosing
+      // different outcomes at once can no longer both pay out.
+      const updated = await db.transaction(async (tx) => {
+        const [claimed] = await tx
+          .update(disputes)
+          .set({
+            status: 'resolved',
+            outcome,
+            resolutionNotes: resolutionNotes.slice(0, 500),
+            resolvedByUserId: req.dbUser!.id,
+          })
+          .where(and(eq(disputes.id, id), eq(disputes.status, 'open')))
+          .returning();
+        if (!claimed) return null;
+
+        const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow', tx);
+        if (outcome === 'release_creator') {
+          const feeInr = Math.round((collab.agreedAmountInr * collab.platformFeePct) / 100);
+          const creatorInr = collab.agreedAmountInr - feeInr;
+          const creatorAcc = await getOrCreateLedgerAccount(collab.creatorId, 'creator_payable', tx);
+          const platformAcc = await getOrCreateLedgerAccount(null, 'platform_revenue', tx);
+          if (creatorInr > 0) {
+            await recordBalancedLedgerTransfer(
+              {
+                debitAccountId: escrowAcc.id,
+                creditAccountId: creatorAcc.id,
+                amountInr: creatorInr,
+                referenceType: 'campaign',
+                referenceId: String(collab.id),
+                description: `Dispute Released to Creator (Collab #${collab.id})`,
+                idempotencyKey: `dispute_creator_${dispute.id}`,
+              },
+              tx,
+            );
+          }
+          if (feeInr > 0) {
+            await recordBalancedLedgerTransfer(
+              {
+                debitAccountId: escrowAcc.id,
+                creditAccountId: platformAcc.id,
+                amountInr: feeInr,
+                referenceType: 'campaign',
+                referenceId: String(collab.id),
+                description: `Dispute Platform Fee (Collab #${collab.id})`,
+                idempotencyKey: `dispute_fee_${dispute.id}`,
+              },
+              tx,
+            );
+          }
+          await tx.update(collaborations).set({ status: 'completed', updatedAt: new Date() }).where(eq(collaborations.id, collab.id));
+        } else {
+          const brandBilling = await getOrCreateLedgerAccount(brand.ownerUserId, 'brand_billing', tx);
+          await recordBalancedLedgerTransfer(
+            {
+              debitAccountId: escrowAcc.id,
+              creditAccountId: brandBilling.id,
+              amountInr: collab.agreedAmountInr,
+              referenceType: 'campaign',
+              referenceId: String(collab.id),
+              description: `Dispute Refunded to Brand (Collab #${collab.id})`,
+              idempotencyKey: `dispute_refund_${dispute.id}`,
+            },
+            tx,
+          );
+          await tx
+            .update(campaigns)
+            .set({ spentInr: sql`GREATEST(0, ${campaigns.spentInr} - ${collab.agreedAmountInr})` })
+            .where(eq(campaigns.id, collab.campaignId));
+          await tx.update(collaborations).set({ status: 'cancelled', updatedAt: new Date() }).where(eq(collaborations.id, collab.id));
+        }
+        return claimed;
+      });
+      if (!updated) {
+        res.status(409).json({ error: 'This dispute was already resolved.' });
+        return;
+      }
 
       await db.insert(auditLogs).values({
         actorUserId: req.dbUser!.id,
@@ -457,6 +495,8 @@ adminRouter.get('/payouts', requirePermission('admin:full'), async (_req, res) =
   }
 });
 
+class PayoutError extends Error {}
+
 adminRouter.post('/payouts/:id/process', requirePermission('admin:full'), async (req: AuthRequest, res) => {
   try {
     const id = Number(req.params.id);
@@ -468,25 +508,50 @@ adminRouter.post('/payouts/:id/process', requirePermission('admin:full'), async 
       return;
     }
 
-    if (action === 'paid') {
-      const creatorAcc = await getOrCreateLedgerAccount(payout.userId, 'creator_payable');
-      const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow');
-      await recordBalancedLedgerTransfer({
-        debitAccountId: creatorAcc.id,
-        creditAccountId: escrowAcc.id,
-        amountInr: payout.amountInr,
-        referenceType: 'payout',
-        referenceId: String(payout.id),
-        description: `Creator Payout Disbursed (${payout.payoutMethod})`,
-        idempotencyKey: `payout_disburse_${payout.id}`,
-      });
-    }
+    // Claim pending -> paid/rejected first, so two admins can't both act on the same request.
+    const updated = await db.transaction(async (tx) => {
+      const [claimed] = await tx
+        .update(payoutRequests)
+        .set({ status: action, processedByUserId: req.dbUser!.id })
+        .where(and(eq(payoutRequests.id, id), eq(payoutRequests.status, 'pending')))
+        .returning();
+      if (!claimed || action !== 'paid') return claimed ?? null;
 
-    const [updated] = await db
-      .update(payoutRequests)
-      .set({ status: action, processedByUserId: req.dbUser!.id })
-      .where(eq(payoutRequests.id, id))
-      .returning();
+      // Requests are checked against creator + stylist earnings combined, so pay out of both accounts.
+      const creatorAcc = await getOrCreateLedgerAccount(payout.userId, 'creator_payable', tx);
+      const stylistAcc = await getOrCreateLedgerAccount(payout.userId, 'stylist_payable', tx);
+      const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow', tx);
+      await lockLedgerAccount(tx, creatorAcc.id);
+      const creatorBal = Math.max(0, await getLedgerBalance(creatorAcc.id, tx));
+      const stylistBal = Math.max(0, await getLedgerBalance(stylistAcc.id, tx));
+      if (creatorBal + stylistBal < payout.amountInr) throw new PayoutError('This user no longer has enough earnings for this payout.');
+      const fromCreator = Math.min(creatorBal, payout.amountInr);
+      const fromStylist = payout.amountInr - fromCreator;
+      const legs: Array<[number, number, string]> = [
+        [creatorAcc.id, fromCreator, `payout_disburse_${payout.id}`],
+        [stylistAcc.id, fromStylist, `payout_disburse_stylist_${payout.id}`],
+      ];
+      for (const [accountId, amount, key] of legs) {
+        if (amount <= 0) continue;
+        await recordBalancedLedgerTransfer(
+          {
+            debitAccountId: accountId,
+            creditAccountId: escrowAcc.id,
+            amountInr: amount,
+            referenceType: 'payout',
+            referenceId: String(payout.id),
+            description: `Payout Disbursed (${payout.payoutMethod})`,
+            idempotencyKey: key,
+          },
+          tx,
+        );
+      }
+      return claimed;
+    });
+    if (!updated) {
+      res.status(409).json({ error: 'This payout request was already processed.' });
+      return;
+    }
 
     await db.insert(auditLogs).values({
       actorUserId: req.dbUser!.id,
@@ -498,6 +563,10 @@ adminRouter.post('/payouts/:id/process', requirePermission('admin:full'), async 
 
     res.json({ payout: updated });
   } catch (err) {
+    if (err instanceof PayoutError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
     console.error('Process payout error:', err);
     res.status(500).json({ error: 'Failed to process payout.' });
   }
@@ -630,21 +699,38 @@ adminRouter.get('/coupons', requirePermission('admin:full'), async (_req, res) =
 adminRouter.post('/coupons', requirePermission('admin:full'), async (req: AuthRequest, res) => {
   try {
     const { code, description, discountType, discountValue, maxUses } = req.body ?? {};
-    if (!code || !discountValue) {
-      res.status(400).json({ error: 'Coupon code and discount value are required.' });
+    const cleanCode = typeof code === 'string' ? code.trim().toUpperCase().slice(0, 30) : '';
+    const type = discountType === 'flat' ? 'flat' : 'percent';
+    const value = Number(discountValue);
+    const uses = maxUses === undefined || maxUses === '' ? 500 : Number(maxUses);
+    if (!/^[A-Z0-9_-]{3,30}$/.test(cleanCode)) {
+      res.status(400).json({ error: 'Coupon code must be 3–30 letters, numbers, - or _.' });
+      return;
+    }
+    if (!Number.isInteger(value) || value < 1 || (type === 'percent' ? value > 100 : value > 1_000_000)) {
+      res.status(400).json({ error: type === 'percent' ? 'Percent discount must be 1–100.' : 'Flat discount must be a whole amount up to ₹10,00,000.' });
+      return;
+    }
+    if (!Number.isInteger(uses) || uses < 1 || uses > 1_000_000) {
+      res.status(400).json({ error: 'Max uses must be between 1 and 1,000,000.' });
       return;
     }
     const [created] = await db
       .insert(coupons)
       .values({
-        code: String(code).trim().toUpperCase().slice(0, 30),
+        code: cleanCode,
         description: String(description || 'Seasonal FashionVerse Promo').slice(0, 140),
-        discountType: discountType === 'flat' ? 'flat' : 'percent',
-        discountValue: Math.max(1, Number(discountValue)),
-        maxUses: Math.max(1, Number(maxUses || 500)),
+        discountType: type,
+        discountValue: value,
+        maxUses: uses,
         isActive: true,
       })
+      .onConflictDoNothing()
       .returning();
+    if (!created) {
+      res.status(409).json({ error: 'A coupon with this code already exists.' });
+      return;
+    }
     res.status(201).json({ coupon: created });
   } catch (err) {
     console.error('Create coupon error:', err);

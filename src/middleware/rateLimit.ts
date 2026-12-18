@@ -26,7 +26,7 @@ export function createRateLimiter(options: {
   return (req: AuthRequest, res: Response, next: NextFunction): void => {
     const actor = req.dbUser?.id
       ? `user:${req.dbUser.id}`
-      : `ip:${String(req.headers['x-forwarded-for'] || req.ip || 'anon').split(',')[0].trim()}`;
+      : `ip:${req.ip || req.socket.remoteAddress || 'anon'}`; // req.ip honours TRUST_PROXY only (see server.ts)
     const key = `${options.name}:${actor}`;
     const now = Date.now();
 

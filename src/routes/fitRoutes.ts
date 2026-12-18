@@ -13,8 +13,9 @@ import {
   type SizeChart,
 } from '../services/fitService.ts';
 import { measurementWarnings, rangeError } from '../lib/fitPlausibility.ts';
+import { validateIdParams } from '../middleware/params.ts';
 
-export const fitRouter = Router();
+export const fitRouter = validateIdParams(Router());
 
 const CHART_KEYS = ['chest', 'waist', 'hip', 'shoulder', 'sleeve', 'inseam', 'length'];
 

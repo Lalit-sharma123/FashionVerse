@@ -3,8 +3,9 @@ import { optionalAuth, type AuthRequest } from '../middleware/auth.ts';
 import { createRateLimiter } from '../middleware/rateLimit.ts';
 import { ensureSeeded } from '../services/seedService.ts';
 import { MAX_MESSAGE_LENGTH, runShoppingAssistant } from '../services/shoppingAssistantService.ts';
+import { validateIdParams } from '../middleware/params.ts';
 
-export const assistantRouter = Router();
+export const assistantRouter = validateIdParams(Router());
 
 // Each turn may call the GPU model twice, so keep a per-shopper ceiling.
 const assistantLimiter = createRateLimiter({ name: 'shopping_assistant', windowMs: 60_000, maxRequests: 20 });

@@ -25,8 +25,9 @@ import { optionalAuth, requireAuth, requirePermission, type AuthRequest, type Db
 import { createRateLimiter } from '../middleware/rateLimit.ts';
 import { garmentTypeFor, type GarmentType } from '../services/fitService.ts';
 import { callFitEngine, FitEngineError, PREDICT_TIMEOUT_MS } from '../services/fitEngineClient.ts';
+import { validateIdParams } from '../middleware/params.ts';
 
-export const fitIntelRouter = Router();
+export const fitIntelRouter = validateIdParams(Router());
 
 // ---------------------------------------------------------------------------
 // Vocabulary (fit_engine/API.md)

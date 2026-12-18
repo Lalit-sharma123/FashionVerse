@@ -7,7 +7,7 @@ function safeWardrobeImage(url: unknown): string {
   if (typeof url === 'string' && /^\/src\/assets\/images\/[\w.-]+\.(jpe?g|png|webp)$/.test(url)) return url;
   return '';
 }
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   battleVotes,
@@ -29,8 +29,39 @@ import {
 } from '../db/schema.ts';
 import { optionalAuth, requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { ensureSeeded } from '../services/seedService.ts';
+import { validateIdParams } from '../middleware/params.ts';
+import { randomBytes } from 'crypto';
 
-export const fashionRouter = Router();
+/** Whole rupees from 0 to 10,00,00,000, or null for anything else. */
+function cleanPrice(v: unknown): number | null {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > 100_000_000) return null;
+  return Math.round(n);
+}
+const shortText = (v: unknown, max: number): string | null => (typeof v === 'string' ? v.trim().slice(0, max) : null);
+
+/**
+ * Loads a community and the caller's standing in it. Private communities are readable and writable
+ * only by members, the creator and staff.
+ */
+async function communityAccess(communityId: number, user: AuthRequest['dbUser']) {
+  const [community] = await db.select().from(communities).where(eq(communities.id, communityId)).limit(1);
+  if (!community) return null;
+  const isStaff = user?.role === 'admin' || user?.role === 'moderator';
+  const isMod = Boolean(user && (community.creatorId === user.id || isStaff));
+  let isMember = false;
+  if (user) {
+    const [m] = await db
+      .select({ id: communityMembers.id })
+      .from(communityMembers)
+      .where(and(eq(communityMembers.communityId, communityId), eq(communityMembers.userId, user.id)))
+      .limit(1);
+    isMember = Boolean(m);
+  }
+  return { community, isMod, isMember, canParticipate: !community.isPrivate || isMember || isMod };
+}
+
+export const fashionRouter = validateIdParams(Router());
 
 // --- DIGITAL WARDROBE ---
 
@@ -64,22 +95,29 @@ fashionRouter.post('/wardrobe/items', requireAuth, async (req: AuthRequest, res)
       aiClassified,
       isAvailable,
     } = req.body ?? {};
-    if (!name || !category) {
+    const cleanName = shortText(name, 120);
+    const cleanCategory = shortText(category, 40);
+    if (!cleanName || !cleanCategory) {
       res.status(400).json({ error: 'Item name and category are required.' });
+      return;
+    }
+    const price = priceInr === undefined || priceInr === null || priceInr === '' ? 0 : cleanPrice(priceInr);
+    if (price === null) {
+      res.status(400).json({ error: 'Enter the price as a whole number of rupees.' });
       return;
     }
     const [created] = await db
       .insert(wardrobeItems)
       .values({
         userId: req.dbUser!.id,
-        name: String(name).slice(0, 120),
-        category: String(category),
+        name: cleanName,
+        category: cleanCategory,
         brand: String(brand || 'Personal Piece').slice(0, 80),
         color: String(color || 'Neutral').slice(0, 40),
         size: String(size || 'M').slice(0, 20),
-        priceInr: Number(priceInr || 0),
+        priceInr: price,
         imageUrl: safeWardrobeImage(imageUrl),
-        tags: Array.isArray(tags) ? tags.slice(0, 8) : [],
+        tags: Array.isArray(tags) ? tags.slice(0, 8).map((t) => String(t).slice(0, 30)) : [],
         purchaseDate: String(purchaseDate || '').slice(0, 30),
         collectionName: String(collectionName || 'Main Closet').slice(0, 60),
         aiClassified: Boolean(aiClassified),
@@ -119,23 +157,33 @@ fashionRouter.patch('/wardrobe/items/:id', requireAuth, async (req: AuthRequest,
       res.status(404).json({ error: 'Wardrobe item not found.' });
       return;
     }
+    let nextPrice = existing.priceInr;
+    if (priceInr !== undefined) {
+      const p = cleanPrice(priceInr);
+      if (p === null) {
+        res.status(400).json({ error: 'Enter the price as a whole number of rupees.' });
+        return;
+      }
+      nextPrice = p;
+    }
 
     const [updated] = await db
       .update(wardrobeItems)
       .set({
         isFavorite: typeof isFavorite === 'boolean' ? isFavorite : existing.isFavorite,
         isAvailable: typeof isAvailable === 'boolean' ? isAvailable : existing.isAvailable,
-        wearCount: incrementWear ? existing.wearCount + 1 : existing.wearCount,
-        category: typeof category === 'string' ? category : existing.category,
-        color: typeof color === 'string' ? color : existing.color,
-        name: typeof name === 'string' && name.trim() ? name.slice(0, 120) : existing.name,
+        // SQL increment so two quick "wore it" taps both count.
+        wearCount: incrementWear ? sql`${wardrobeItems.wearCount} + 1` : existing.wearCount,
+        category: shortText(category, 40) || existing.category,
+        color: shortText(color, 40) || existing.color,
+        name: shortText(name, 120) || existing.name,
         brand: typeof brand === 'string' ? brand.slice(0, 80) : existing.brand,
         size: typeof size === 'string' ? size.slice(0, 20) : existing.size,
-        priceInr: typeof priceInr === 'number' ? priceInr : existing.priceInr,
+        priceInr: nextPrice,
         collectionName: typeof collectionName === 'string' ? collectionName.slice(0, 60) : existing.collectionName,
         imageUrl: imageUrl === undefined ? existing.imageUrl : safeWardrobeImage(imageUrl) || existing.imageUrl,
       })
-      .where(eq(wardrobeItems.id, id))
+      .where(and(eq(wardrobeItems.id, id), eq(wardrobeItems.userId, req.dbUser!.id)))
       .returning();
 
     res.json({ item: updated });
@@ -177,21 +225,44 @@ fashionRouter.get('/outfits', requireAuth, async (req: AuthRequest, res) => {
 fashionRouter.post('/outfits', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { title, occasion, season, itemIds, notes, collageLayout, isPublished } = req.body ?? {};
-    if (!title) {
+    const cleanTitle = shortText(title, 120);
+    if (!cleanTitle) {
       res.status(400).json({ error: 'Outfit title is required.' });
       return;
     }
+    // Only pieces from the caller's own closet can go into an outfit.
+    const requested = Array.isArray(itemIds)
+      ? [...new Set(itemIds.map(Number).filter((n) => Number.isInteger(n) && n > 0 && n <= 2147483647))].slice(0, 20)
+      : [];
+    const owned = requested.length
+      ? await db
+          .select({ id: wardrobeItems.id })
+          .from(wardrobeItems)
+          .where(and(eq(wardrobeItems.userId, req.dbUser!.id), inArray(wardrobeItems.id, requested)))
+      : [];
+    const ownedIds = new Set(owned.map((o) => o.id));
+    const layout = Array.isArray(collageLayout)
+      ? collageLayout
+          .slice(0, 20)
+          .filter((l): l is Record<string, unknown> => Boolean(l) && typeof l === 'object' && !Array.isArray(l))
+          .map((l) => ({
+            itemId: Number(l.itemId) || 0,
+            x: Math.max(0, Math.min(100, Number(l.x) || 0)),
+            y: Math.max(0, Math.min(100, Number(l.y) || 0)),
+            scale: Math.max(0.1, Math.min(5, Number(l.scale) || 1)),
+          }))
+      : [];
     const [created] = await db
       .insert(outfits)
       .values({
         userId: req.dbUser!.id,
-        title: String(title).slice(0, 120),
-        occasion: String(occasion || 'Casual'),
-        season: String(season || 'All Season'),
-        itemIds: Array.isArray(itemIds) ? itemIds.map(Number) : [],
-        notes: String(notes || '').slice(0, 500),
-        collageLayout: Array.isArray(collageLayout) ? collageLayout : [],
-        isPublished: Boolean(isPublished),
+        title: cleanTitle,
+        occasion: shortText(occasion, 60) || 'Casual',
+        season: shortText(season, 40) || 'All Season',
+        itemIds: requested.filter((id) => ownedIds.has(id)),
+        notes: typeof notes === 'string' ? notes.slice(0, 500) : '',
+        collageLayout: layout,
+        isPublished: false,
       })
       .returning();
 
@@ -214,6 +285,16 @@ fashionRouter.post('/outfits/:id/publish', requireAuth, async (req: AuthRequest,
 
     if (!outfit) {
       res.status(404).json({ error: 'Outfit not found.' });
+      return;
+    }
+    // Claim the publish so a double click can't create two feed posts.
+    const [claimed] = await db
+      .update(outfits)
+      .set({ isPublished: true })
+      .where(and(eq(outfits.id, outfitId), eq(outfits.userId, user.id), eq(outfits.isPublished, false)))
+      .returning({ id: outfits.id });
+    if (!claimed) {
+      res.status(409).json({ error: 'This outfit is already on your feed.' });
       return;
     }
 
@@ -275,7 +356,8 @@ fashionRouter.get('/calendar', requireAuth, async (req: AuthRequest, res) => {
         outfitOccasion: outfits.occasion,
       })
       .from(outfitCalendar)
-      .leftJoin(outfits, eq(outfitCalendar.outfitId, outfits.id))
+      // Only join the user's own outfits, so a planned entry never exposes someone else's outfit.
+      .leftJoin(outfits, and(eq(outfitCalendar.outfitId, outfits.id), eq(outfits.userId, req.dbUser!.id)))
       .where(eq(outfitCalendar.userId, req.dbUser!.id))
       .orderBy(desc(outfitCalendar.plannedDate));
 
@@ -289,17 +371,31 @@ fashionRouter.get('/calendar', requireAuth, async (req: AuthRequest, res) => {
 fashionRouter.post('/calendar', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { outfitId, plannedDate, eventName, weatherNote } = req.body ?? {};
-    if (!plannedDate || !eventName) {
-      res.status(400).json({ error: 'Planned date and event name are required.' });
+    const date = typeof plannedDate === 'string' ? plannedDate.trim() : '';
+    const name = typeof eventName === 'string' ? eventName.trim() : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`)) || !name) {
+      res.status(400).json({ error: 'Send a planned date (YYYY-MM-DD) and an event name.' });
       return;
+    }
+    let ownOutfitId: number | null = null;
+    if (outfitId !== undefined && outfitId !== null && outfitId !== '') {
+      const oid = Number(outfitId);
+      const [own] = Number.isInteger(oid) && oid > 0 && oid <= 2147483647
+        ? await db.select({ id: outfits.id }).from(outfits).where(and(eq(outfits.id, oid), eq(outfits.userId, req.dbUser!.id))).limit(1)
+        : [];
+      if (!own) {
+        res.status(404).json({ error: 'Outfit not found in your closet.' });
+        return;
+      }
+      ownOutfitId = own.id;
     }
     const [created] = await db
       .insert(outfitCalendar)
       .values({
         userId: req.dbUser!.id,
-        outfitId: outfitId ? Number(outfitId) : null,
-        plannedDate: String(plannedDate),
-        eventName: String(eventName).slice(0, 120),
+        outfitId: ownOutfitId,
+        plannedDate: date,
+        eventName: name.slice(0, 120),
         weatherNote: String(weatherNote || '').slice(0, 120),
       })
       .returning();
@@ -403,6 +499,14 @@ fashionRouter.get('/communities', optionalAuth, async (req: AuthRequest, res) =>
         : Promise.resolve([]),
     ]);
 
+    // Discussions and events of a private community are visible only to its members and moderators.
+    const isStaffViewer = req.dbUser?.role === 'admin' || req.dbUser?.role === 'moderator';
+    const readable = new Set(
+      list
+        .filter((c) => !c.isPrivate || joinedIds.has(c.id) || isStaffViewer || (req.dbUser && c.creatorId === req.dbUser.id))
+        .map((c) => c.id),
+    );
+
     res.json({
       communities: list.map((c) => {
         const canManage =
@@ -415,12 +519,14 @@ fashionRouter.get('/communities', optionalAuth, async (req: AuthRequest, res) =>
           isMember: joinedIds.has(c.id),
           hasPendingRequest: pendingReqCommunityIds.has(c.id),
           events: events
-            .filter((e) => e.communityId === c.id)
+            .filter((e) => e.communityId === c.id && readable.has(c.id))
             .map((e) => ({ ...e, myRsvped: myRsvpEventIds.has(e.id) })),
           pendingRequests: canManage ? pendingReqs.filter((r) => r.communityId === c.id) : [],
         };
       }),
-      discussions: discussions.map((d) => ({ ...d, myVote: myVotesMap.get(d.id) ?? null })),
+      discussions: discussions
+        .filter((d) => readable.has(d.communityId))
+        .map((d) => ({ ...d, myVote: myVotesMap.get(d.id) ?? null })),
     });
   } catch (err) {
     console.error('Communities fetch error:', err);
@@ -431,29 +537,30 @@ fashionRouter.get('/communities', optionalAuth, async (req: AuthRequest, res) =>
 fashionRouter.post('/communities', requireAuth, async (req: AuthRequest, res) => {
   try {
     const { name, description, category, isPrivate, rules } = req.body ?? {};
-    if (!name || !description) {
-      res.status(400).json({ error: 'Community name and description are required.' });
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanDescription = typeof description === 'string' ? description.trim() : '';
+    if (cleanName.length < 3 || !cleanDescription) {
+      res.status(400).json({ error: 'Community name (3+ characters) and description are required.' });
       return;
     }
-    const slug = `${String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString().slice(-4)}`;
-    const [created] = await db
-      .insert(communities)
-      .values({
-        slug,
-        name: String(name).slice(0, 80),
-        description: String(description).slice(0, 300),
-        category: String(category || 'Streetwear'),
-        rules: String(rules || 'Be respectful, constructive, and credit original creators.').slice(0, 400),
-        isPrivate: Boolean(isPrivate),
-        creatorId: req.dbUser!.id,
-        membersCount: 1,
-      })
-      .returning();
-
-    await db.insert(communityMembers).values({
-      communityId: created.id,
-      userId: req.dbUser!.id,
-      role: 'moderator',
+    const base = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'community';
+    const slug = `${base}-${randomBytes(3).toString('hex')}`;
+    const created = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(communities)
+        .values({
+          slug,
+          name: cleanName.slice(0, 80),
+          description: cleanDescription.slice(0, 300),
+          category: typeof category === 'string' && category.trim() ? category.trim().slice(0, 40) : 'Streetwear',
+          rules: (typeof rules === 'string' && rules.trim() ? rules.trim() : 'Be respectful, constructive, and credit original creators.').slice(0, 400),
+          isPrivate: isPrivate === true,
+          creatorId: req.dbUser!.id,
+          membersCount: 1,
+        })
+        .returning();
+      await tx.insert(communityMembers).values({ communityId: row.id, userId: req.dbUser!.id, role: 'moderator' });
+      return row;
     });
 
     res.status(201).json({ community: { ...created, isMember: true, events: [], pendingRequests: [] } });
@@ -487,18 +594,22 @@ fashionRouter.post('/communities/:id/join', requireAuth, async (req: AuthRequest
       .limit(1);
 
     if (existing.length > 0) {
-      await db
-        .delete(communityMembers)
-        .where(
-          and(
-            eq(communityMembers.communityId, communityId),
-            eq(communityMembers.userId, user.id),
-          ),
-        );
-      await db
-        .update(communities)
-        .set({ membersCount: sql`GREATEST(0, ${communities.membersCount} - 1)` })
-        .where(eq(communities.id, communityId));
+      if (community.creatorId === user.id) {
+        res.status(400).json({ error: 'The creator cannot leave their own community.' });
+        return;
+      }
+      await db.transaction(async (tx) => {
+        const removed = await tx
+          .delete(communityMembers)
+          .where(and(eq(communityMembers.communityId, communityId), eq(communityMembers.userId, user.id)))
+          .returning({ id: communityMembers.id });
+        if (removed.length) {
+          await tx
+            .update(communities)
+            .set({ membersCount: sql`GREATEST(0, ${communities.membersCount} - 1)` })
+            .where(eq(communities.id, communityId));
+        }
+      });
       res.json({ joined: false, pending: false });
       return;
     }
@@ -528,11 +639,19 @@ fashionRouter.post('/communities/:id/join', requireAuth, async (req: AuthRequest
       return;
     }
 
-    await db.insert(communityMembers).values({ communityId, userId: user.id });
-    await db
-      .update(communities)
-      .set({ membersCount: sql`${communities.membersCount} + 1` })
-      .where(eq(communities.id, communityId));
+    await db.transaction(async (tx) => {
+      const added = await tx
+        .insert(communityMembers)
+        .values({ communityId, userId: user.id })
+        .onConflictDoNothing()
+        .returning({ id: communityMembers.id });
+      if (added.length) {
+        await tx
+          .update(communities)
+          .set({ membersCount: sql`${communities.membersCount} + 1` })
+          .where(eq(communities.id, communityId));
+      }
+    });
     res.json({ joined: true, pending: false });
   } catch (err) {
     console.error('Join community error:', err);
@@ -573,20 +692,34 @@ fashionRouter.post('/communities/:id/requests/:reqId/decide', requireAuth, async
       return;
     }
 
-    await db
-      .update(communityJoinRequests)
-      .set({ status: decision, reviewedByUserId: user.id })
-      .where(eq(communityJoinRequests.id, reqId));
+    const decided = await db.transaction(async (tx) => {
+      const [claimed] = await tx
+        .update(communityJoinRequests)
+        .set({ status: decision, reviewedByUserId: user.id })
+        .where(and(eq(communityJoinRequests.id, reqId), eq(communityJoinRequests.status, 'pending')))
+        .returning({ id: communityJoinRequests.id });
+      if (!claimed) return false;
+      if (decision === 'approved') {
+        const added = await tx
+          .insert(communityMembers)
+          .values({ communityId, userId: joinReq.userId, role: 'member' })
+          .onConflictDoNothing()
+          .returning({ id: communityMembers.id });
+        if (added.length) {
+          await tx
+            .update(communities)
+            .set({ membersCount: sql`${communities.membersCount} + 1` })
+            .where(eq(communities.id, communityId));
+        }
+      }
+      return true;
+    });
+    if (!decided) {
+      res.status(409).json({ error: 'This request was already reviewed.' });
+      return;
+    }
 
     if (decision === 'approved') {
-      await db
-        .insert(communityMembers)
-        .values({ communityId, userId: joinReq.userId, role: 'member' })
-        .onConflictDoNothing();
-      await db
-        .update(communities)
-        .set({ membersCount: sql`${communities.membersCount} + 1` })
-        .where(eq(communities.id, communityId));
       await db.insert(notifications).values({
         userId: joinReq.userId,
         type: 'community',
@@ -608,6 +741,15 @@ fashionRouter.post('/communities/:id/events', requireAuth, async (req: AuthReque
     const { title, description, eventDate, location } = req.body ?? {};
     if (!title || !description || !eventDate) {
       res.status(400).json({ error: 'Event title, description, and date are required.' });
+      return;
+    }
+    const access = await communityAccess(communityId, req.dbUser);
+    if (!access) {
+      res.status(404).json({ error: 'Community not found.' });
+      return;
+    }
+    if (!access.isMember && !access.isMod) {
+      res.status(403).json({ error: 'Join the community to host an event.' });
       return;
     }
     const [created] = await db
@@ -639,32 +781,41 @@ fashionRouter.post('/community-events/:eventId/rsvp', requireAuth, async (req: A
   try {
     const eventId = Number(req.params.eventId);
     const userId = req.dbUser!.id;
-    const existing = await db
-      .select()
-      .from(communityEventRsvps)
-      .where(and(eq(communityEventRsvps.eventId, eventId), eq(communityEventRsvps.userId, userId)))
-      .limit(1);
-
-    if (existing.length > 0) {
-      await db
-        .delete(communityEventRsvps)
-        .where(and(eq(communityEventRsvps.eventId, eventId), eq(communityEventRsvps.userId, userId)));
-      const [updated] = await db
-        .update(communityEvents)
-        .set({ rsvpCount: sql`GREATEST(0, ${communityEvents.rsvpCount} - 1)` })
-        .where(eq(communityEvents.id, eventId))
-        .returning();
-      res.json({ rsvped: false, rsvpCount: updated?.rsvpCount ?? 0 });
+    const [event] = await db.select().from(communityEvents).where(eq(communityEvents.id, eventId)).limit(1);
+    const access = event ? await communityAccess(event.communityId, req.dbUser) : null;
+    if (!event || !access || !access.canParticipate) {
+      res.status(404).json({ error: 'Event not found.' });
       return;
     }
 
-    await db.insert(communityEventRsvps).values({ eventId, userId });
-    const [updated] = await db
-      .update(communityEvents)
-      .set({ rsvpCount: sql`${communityEvents.rsvpCount} + 1` })
-      .where(eq(communityEvents.id, eventId))
-      .returning();
-    res.json({ rsvped: true, rsvpCount: updated?.rsvpCount ?? 1 });
+    const result = await db.transaction(async (tx) => {
+      const removed = await tx
+        .delete(communityEventRsvps)
+        .where(and(eq(communityEventRsvps.eventId, eventId), eq(communityEventRsvps.userId, userId)))
+        .returning({ id: communityEventRsvps.id });
+      if (removed.length) {
+        const [u] = await tx
+          .update(communityEvents)
+          .set({ rsvpCount: sql`GREATEST(0, ${communityEvents.rsvpCount} - 1)` })
+          .where(eq(communityEvents.id, eventId))
+          .returning({ rsvpCount: communityEvents.rsvpCount });
+        return { rsvped: false, rsvpCount: u?.rsvpCount ?? 0 };
+      }
+      const added = await tx
+        .insert(communityEventRsvps)
+        .values({ eventId, userId })
+        .onConflictDoNothing()
+        .returning({ id: communityEventRsvps.id });
+      const [u] = added.length
+        ? await tx
+            .update(communityEvents)
+            .set({ rsvpCount: sql`${communityEvents.rsvpCount} + 1` })
+            .where(eq(communityEvents.id, eventId))
+            .returning({ rsvpCount: communityEvents.rsvpCount })
+        : await tx.select({ rsvpCount: communityEvents.rsvpCount }).from(communityEvents).where(eq(communityEvents.id, eventId));
+      return { rsvped: true, rsvpCount: u?.rsvpCount ?? 1 };
+    });
+    res.json(result);
   } catch (err) {
     console.error('Event RSVP toggle error:', err);
     res.status(500).json({ error: 'Failed to update event RSVP.' });
@@ -679,6 +830,15 @@ fashionRouter.post('/communities/:id/posts', requireAuth, async (req: AuthReques
       res.status(400).json({ error: 'Title and content are required.' });
       return;
     }
+    const access = await communityAccess(communityId, req.dbUser);
+    if (!access) {
+      res.status(404).json({ error: 'Community not found.' });
+      return;
+    }
+    if (!access.canParticipate) {
+      res.status(403).json({ error: 'Join this private community to post.' });
+      return;
+    }
     const [created] = await db
       .insert(communityPosts)
       .values({
@@ -686,7 +846,7 @@ fashionRouter.post('/communities/:id/posts', requireAuth, async (req: AuthReques
         authorId: req.dbUser!.id,
         title: String(title).slice(0, 140),
         content: String(content).slice(0, 800),
-        postType: String(postType || 'discussion'),
+        postType: ['poll', 'rate_my_outfit'].includes(String(postType)) ? String(postType) : 'discussion',
       })
       .returning();
 
@@ -713,27 +873,35 @@ fashionRouter.post('/community-posts/:id/vote', requireAuth, async (req: AuthReq
       return;
     }
 
-    const existing = await db
-      .select()
-      .from(communityVotes)
-      .where(and(eq(communityVotes.communityPostId, postId), eq(communityVotes.userId, req.dbUser!.id)))
-      .limit(1);
-
-    if (existing.length > 0) {
-      res.status(409).json({ error: 'You already voted on this thread.' });
+    const [thread] = await db.select().from(communityPosts).where(eq(communityPosts.id, postId)).limit(1);
+    const access = thread ? await communityAccess(thread.communityId, req.dbUser) : null;
+    if (!thread || !access || !access.canParticipate) {
+      res.status(404).json({ error: 'Thread not found.' });
       return;
     }
 
-    await db.insert(communityVotes).values({ communityPostId: postId, userId: req.dbUser!.id, choice });
-    const [updated] = await db
-      .update(communityPosts)
-      .set(
-        choice === 'A'
-          ? { votesA: sql`${communityPosts.votesA} + 1` }
-          : { votesB: sql`${communityPosts.votesB} + 1` },
-      )
-      .where(eq(communityPosts.id, postId))
-      .returning();
+    const updated = await db.transaction(async (tx) => {
+      const added = await tx
+        .insert(communityVotes)
+        .values({ communityPostId: postId, userId: req.dbUser!.id, choice })
+        .onConflictDoNothing()
+        .returning({ id: communityVotes.id });
+      if (!added.length) return null;
+      const [row] = await tx
+        .update(communityPosts)
+        .set(
+          choice === 'A'
+            ? { votesA: sql`${communityPosts.votesA} + 1` }
+            : { votesB: sql`${communityPosts.votesB} + 1` },
+        )
+        .where(eq(communityPosts.id, postId))
+        .returning();
+      return row;
+    });
+    if (!updated) {
+      res.status(409).json({ error: 'You already voted on this thread.' });
+      return;
+    }
 
     res.json({ discussion: updated, myVote: choice });
   } catch (err) {
@@ -745,18 +913,22 @@ fashionRouter.post('/community-posts/:id/vote', requireAuth, async (req: AuthReq
 fashionRouter.get('/battles', optionalAuth, async (req: AuthRequest, res) => {
   try {
     await ensureSeeded();
-    const battles = await db.select().from(fashionBattles).orderBy(desc(fashionBattles.createdAt));
-    const allPosts = await db
-      .select({
-        id: posts.id,
-        title: posts.title,
-        imageUrl: posts.imageUrl,
-        category: posts.category,
-        authorDisplayName: users.displayName,
-        authorUsername: users.username,
-      })
-      .from(posts)
-      .innerJoin(users, eq(posts.authorId, users.id));
+    const battles = await db.select().from(fashionBattles).orderBy(desc(fashionBattles.createdAt)).limit(100);
+    const contenderIds = [...new Set(battles.flatMap((b) => [b.contenderAPostId, b.contenderBPostId]))];
+    const allPosts = contenderIds.length
+      ? await db
+          .select({
+            id: posts.id,
+            title: posts.title,
+            imageUrl: posts.imageUrl,
+            category: posts.category,
+            authorDisplayName: users.displayName,
+            authorUsername: users.username,
+          })
+          .from(posts)
+          .innerJoin(users, eq(posts.authorId, users.id))
+          .where(inArray(posts.id, contenderIds))
+      : [];
 
     const postMap = new Map(allPosts.map((p) => [p.id, p]));
     let myVotes = new Map<number, string>();
@@ -771,6 +943,8 @@ fashionRouter.get('/battles', optionalAuth, async (req: AuthRequest, res) => {
     res.json({
       battles: battles.map((b) => ({
         ...b,
+        // A battle past its end date is closed even if no job has flipped its status yet.
+        status: b.status === 'active' && new Date(b.endsAt) <= new Date() ? 'ended' : b.status,
         contenderA: postMap.get(b.contenderAPostId) ?? null,
         contenderB: postMap.get(b.contenderBPostId) ?? null,
         myVote: myVotes.get(b.id) ?? null,
@@ -797,12 +971,37 @@ fashionRouter.post('/battles', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    const recentPosts = await db.select().from(posts).where(eq(posts.status, 'published')).limit(4);
-    const postAId = Number(contenderAPostId || recentPosts[0]?.id);
-    const postBId = Number(contenderBPostId || recentPosts[1]?.id || recentPosts[0]?.id);
-    if (!postAId || !postBId) {
-      res.status(400).json({ error: 'At least two published posts are required for a battle.' });
-      return;
+    const eligible = and(eq(posts.status, 'published'), eq(posts.visibility, 'public'));
+    let postAId: number;
+    let postBId: number;
+    if (contenderAPostId || contenderBPostId) {
+      postAId = Number(contenderAPostId);
+      postBId = Number(contenderBPostId);
+      const valid = [postAId, postBId].every((n) => Number.isInteger(n) && n > 0 && n <= 2147483647);
+      if (!valid || postAId === postBId) {
+        res.status(400).json({ error: 'Pick two different looks for the battle.' });
+        return;
+      }
+      const found = await db.select({ id: posts.id }).from(posts).where(and(eligible, inArray(posts.id, [postAId, postBId])));
+      if (found.length !== 2) {
+        res.status(400).json({ error: 'Both contenders must be published public looks.' });
+        return;
+      }
+    } else {
+      // No picks: match two of the most-liked recent public looks, varied per battle.
+      const pool = await db
+        .select({ id: posts.id })
+        .from(posts)
+        .where(eligible)
+        .orderBy(desc(posts.likesCount), desc(posts.createdAt))
+        .limit(20);
+      if (pool.length < 2) {
+        res.status(400).json({ error: 'At least two published posts are required for a battle.' });
+        return;
+      }
+      const shuffled = [...pool].sort(() => Math.random() - 0.5);
+      postAId = shuffled[0].id;
+      postBId = shuffled[1].id;
     }
 
     const [created] = await db
@@ -833,32 +1032,42 @@ fashionRouter.post('/battles/:id/vote', requireAuth, async (req: AuthRequest, re
       return;
     }
 
-    const existing = await db
-      .select()
-      .from(battleVotes)
-      .where(and(eq(battleVotes.battleId, battleId), eq(battleVotes.userId, req.dbUser!.id)))
-      .limit(1);
-
-    if (existing.length > 0) {
-      res.status(409).json({ error: 'You have already voted in this battle.' });
+    const [battle] = await db.select().from(fashionBattles).where(eq(fashionBattles.id, battleId)).limit(1);
+    if (!battle) {
+      res.status(404).json({ error: 'Battle not found.' });
+      return;
+    }
+    if (battle.status !== 'active' || new Date(battle.endsAt) <= new Date()) {
+      res.status(409).json({ error: 'Voting for this battle has closed.' });
       return;
     }
 
-    await db.insert(battleVotes).values({ battleId, userId: req.dbUser!.id, choice });
-    const [updated] = await db
-      .update(fashionBattles)
-      .set(
-        choice === 'A'
-          ? { votesA: sql`${fashionBattles.votesA} + 1` }
-          : { votesB: sql`${fashionBattles.votesB} + 1` },
-      )
-      .where(eq(fashionBattles.id, battleId))
-      .returning();
-
-    await db
-      .update(users)
-      .set({ points: sql`${users.points} + 10` })
-      .where(eq(users.id, req.dbUser!.id));
+    const updated = await db.transaction(async (tx) => {
+      const added = await tx
+        .insert(battleVotes)
+        .values({ battleId, userId: req.dbUser!.id, choice })
+        .onConflictDoNothing()
+        .returning({ id: battleVotes.id });
+      if (!added.length) return null;
+      const [row] = await tx
+        .update(fashionBattles)
+        .set(
+          choice === 'A'
+            ? { votesA: sql`${fashionBattles.votesA} + 1` }
+            : { votesB: sql`${fashionBattles.votesB} + 1` },
+        )
+        .where(eq(fashionBattles.id, battleId))
+        .returning();
+      await tx
+        .update(users)
+        .set({ points: sql`${users.points} + 10` })
+        .where(eq(users.id, req.dbUser!.id));
+      return row;
+    });
+    if (!updated) {
+      res.status(409).json({ error: 'You have already voted in this battle.' });
+      return;
+    }
 
     res.json({ battle: updated, myVote: choice });
   } catch (err) {
@@ -887,6 +1096,7 @@ fashionRouter.get('/challenges', optionalAuth, async (req: AuthRequest, res) => 
           streakDays: users.streakDays,
         })
         .from(users)
+        .where(and(eq(users.isSuspended, false), eq(users.isActive, true)))
         .orderBy(desc(users.points))
         .limit(10),
     ]);
@@ -934,7 +1144,7 @@ fashionRouter.post('/challenges', requireAuth, async (req: AuthRequest, res) => 
         description: String(description).slice(0, 400),
         category: String(category || 'Styling').slice(0, 60),
         frequency: ['daily', 'weekly', 'monthly'].includes(String(frequency)) ? String(frequency) : 'weekly',
-        rewardPoints: Math.max(25, Math.min(2000, Number(rewardPoints || 150))),
+        rewardPoints: Math.max(25, Math.min(2000, Math.round(Number(rewardPoints)) || 150)),
         endsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
       })
       .returning();
@@ -960,37 +1170,33 @@ fashionRouter.post('/challenges/:id/join', requireAuth, async (req: AuthRequest,
       res.status(404).json({ error: 'Challenge not found.' });
       return;
     }
-
-    const existing = await db
-      .select()
-      .from(challengeParticipants)
-      .where(
-        and(
-          eq(challengeParticipants.challengeId, challengeId),
-          eq(challengeParticipants.userId, req.dbUser!.id),
-        ),
-      )
-      .limit(1);
-
-    if (existing.length > 0) {
-      res.status(409).json({ error: 'You have already joined this challenge.' });
+    if (new Date(challenge.endsAt) <= new Date()) {
+      res.status(409).json({ error: 'This challenge has ended.' });
       return;
     }
 
-    const [entry] = await db
-      .insert(challengeParticipants)
-      .values({
-        challengeId,
-        userId: req.dbUser!.id,
-        entryNote: String(req.body?.entryNote || 'Joined challenge!').slice(0, 300),
-        score: 25,
-      })
-      .returning();
-
-    await db
-      .update(users)
-      .set({ points: sql`${users.points} + 25`, streakDays: sql`${users.streakDays} + 1` })
-      .where(eq(users.id, req.dbUser!.id));
+    const entry = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(challengeParticipants)
+        .values({
+          challengeId,
+          userId: req.dbUser!.id,
+          entryNote: String(req.body?.entryNote || 'Joined challenge!').slice(0, 300),
+          score: 25,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!row) return null;
+      await tx
+        .update(users)
+        .set({ points: sql`${users.points} + 25`, streakDays: sql`${users.streakDays} + 1` })
+        .where(eq(users.id, req.dbUser!.id));
+      return row;
+    });
+    if (!entry) {
+      res.status(409).json({ error: 'You have already joined this challenge.' });
+      return;
+    }
 
     res.status(201).json({ entry, pointsAwarded: 25 });
   } catch (err) {

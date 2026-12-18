@@ -1,11 +1,14 @@
 import { Router } from 'express';
-import { desc, eq, inArray } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
+import { randomUUID } from 'crypto';
 import { db } from '../db/index.ts';
-import { aiCredits, aiRequests, products, wardrobeItems } from '../db/schema.ts';
+import { aiCredits, aiRequests, brands, products, wardrobeItems } from '../db/schema.ts';
 import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import {
-  consumeAiCredit,
+  InsufficientCreditsError,
+  STARTER_AI_CREDITS,
   logAiRequest,
+  withAiCredits,
   runAiOutfitGenerator,
   runAiOutfitImageAnalysis,
   runAiStylistChat,
@@ -13,8 +16,51 @@ import {
   runAiWardrobeClassify,
 } from '../services/aiService.ts';
 import { getOrCreateLedgerAccount, recordBalancedLedgerTransfer } from '../services/ledgerService.ts';
+import { validateIdParams } from '../middleware/params.ts';
+import { hasTextModel, hasVisionModel } from '../services/llmClient.ts';
+import type { Response } from 'express';
 
-export const aiRouter = Router();
+const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const MAX_IMAGE_BASE64 = 10 * 1024 * 1024; // ~7 MB of image bytes
+
+/** Answer before spending credits when no model is configured, or a photo was sent that no model can see. */
+function rejectUnavailable(
+  res: Response,
+  body: { base64Image?: unknown; mimeType?: unknown; description?: unknown },
+  opts: { photoOptional: boolean },
+): boolean {
+  if (!hasTextModel() && !hasVisionModel()) {
+    res.status(503).json({ error: 'The AI stylist is not available right now. Please try again later.' });
+    return true;
+  }
+  if (body.base64Image) {
+    if (typeof body.base64Image !== 'string' || body.base64Image.length > MAX_IMAGE_BASE64) {
+      res.status(413).json({ error: 'That photo is too large. Please use one under 7 MB.' });
+      return true;
+    }
+    if (typeof body.mimeType !== 'string' || !IMAGE_TYPES.has(body.mimeType)) {
+      res.status(400).json({ error: 'Upload a JPEG, PNG, WebP or GIF photo.' });
+      return true;
+    }
+    if (!hasVisionModel() && !(opts.photoOptional && body.description)) {
+      res.status(503).json({ error: 'Photo analysis is not available right now. Describe the outfit in words instead.' });
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Honest status codes, without leaking model-server addresses or upstream error bodies. */
+function sendAiError(res: Response, err: unknown, fallback: string) {
+  if (err instanceof InsufficientCreditsError) {
+    res.status(402).json({ error: err.message });
+    return;
+  }
+  console.error(fallback, err);
+  res.status(502).json({ error: `${fallback} The AI model did not respond, and no credits were used.` });
+}
+
+export const aiRouter = validateIdParams(Router());
 
 aiRouter.get('/credits', requireAuth, async (req: AuthRequest, res) => {
   try {
@@ -50,34 +96,33 @@ aiRouter.post('/credits/topup', requireAuth, async (req: AuthRequest, res) => {
     const packCredits = 50;
     const packPriceInr = 299;
 
-    const userBilling = await getOrCreateLedgerAccount(user.id, 'brand_billing');
-    const platformRev = await getOrCreateLedgerAccount(null, 'platform_revenue');
-
-    await recordBalancedLedgerTransfer({
-      debitAccountId: userBilling.id,
-      creditAccountId: platformRev.id,
-      amountInr: packPriceInr,
-      referenceType: 'ai_credits',
-      referenceId: `${user.id}_${Date.now()}`,
-      description: '50 AI Stylist & Virtual Try-On Credits Pack',
-      idempotencyKey: `ai_pack_${user.id}_${Date.now()}`,
+    // Charge and credit together, and add to the balance in SQL so parallel top-ups each count.
+    const updated = await db.transaction(async (tx) => {
+      const userBilling = await getOrCreateLedgerAccount(user.id, 'brand_billing', tx);
+      const platformRev = await getOrCreateLedgerAccount(null, 'platform_revenue', tx);
+      const ref = `${user.id}_${randomUUID()}`;
+      await recordBalancedLedgerTransfer(
+        {
+          debitAccountId: userBilling.id,
+          creditAccountId: platformRev.id,
+          amountInr: packPriceInr,
+          referenceType: 'ai_credits',
+          referenceId: ref,
+          description: '50 AI Stylist & Virtual Try-On Credits Pack',
+          idempotencyKey: `ai_pack_${ref}`,
+        },
+        tx,
+      );
+      const [row] = await tx
+        .insert(aiCredits)
+        .values({ userId: user.id, balance: STARTER_AI_CREDITS + packCredits, monthlyUsed: 0 })
+        .onConflictDoUpdate({
+          target: aiCredits.userId,
+          set: { balance: sql`${aiCredits.balance} + ${packCredits}`, updatedAt: new Date() },
+        })
+        .returning();
+      return row;
     });
-
-    const [existing] = await db
-      .select()
-      .from(aiCredits)
-      .where(eq(aiCredits.userId, user.id))
-      .limit(1);
-
-    const nextBalance = (existing?.balance ?? 25) + packCredits;
-    const [updated] = await db
-      .insert(aiCredits)
-      .values({ userId: user.id, balance: nextBalance, monthlyUsed: 0 })
-      .onConflictDoUpdate({
-        target: aiCredits.userId,
-        set: { balance: nextBalance, updatedAt: new Date() },
-      })
-      .returning();
 
     res.json({ credits: updated });
   } catch (err) {
@@ -89,6 +134,7 @@ aiRouter.post('/credits/topup', requireAuth, async (req: AuthRequest, res) => {
 aiRouter.post('/stylist/chat', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.dbUser!;
+    if (rejectUnavailable(res, {}, { photoOptional: true })) return;
     const message = String(req.body?.message || '').trim();
     if (!message) {
       res.status(400).json({ error: 'Please enter a styling question.' });
@@ -108,21 +154,21 @@ aiRouter.post('/stylist/chat', requireAuth, async (req: AuthRequest, res) => {
 
     const userPreferences = `Interests: ${(user.fashionInterests || []).join(', ')}. Preferred colors: ${(user.preferredColors || []).join(', ')}. Location: ${user.location}.`;
 
-    const result = await runAiStylistChat({ message, wardrobeSummary, userPreferences });
-    const remainingCredits = await consumeAiCredit(user.id, 1);
+    const { result, remainingCredits } = await withAiCredits(user.id, 1, () =>
+      runAiStylistChat({ message, wardrobeSummary, userPreferences }),
+    );
     await logAiRequest(user.id, 'stylist_chat', 1, message, result);
 
     res.json({ result, remainingCredits });
   } catch (err) {
-    console.error('AI Stylist chat error:', err);
-    const msg = err instanceof Error ? err.message : 'AI Stylist failed.';
-    res.status(500).json({ error: msg });
+    sendAiError(res, err, 'AI Stylist failed.');
   }
 });
 
 aiRouter.post('/outfits/generate', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.dbUser!;
+    if (rejectUnavailable(res, {}, { photoOptional: true })) return;
     const { occasion, style, budgetInr, weather, colorPreference } = req.body ?? {};
 
     const [wardrobe, catalog] = await Promise.all([
@@ -130,7 +176,8 @@ aiRouter.post('/outfits/generate', requireAuth, async (req: AuthRequest, res) =>
       db.select().from(products).limit(15),
     ]);
 
-    const result = await runAiOutfitGenerator({
+    const { result, remainingCredits } = await withAiCredits(user.id, 1, () =>
+      runAiOutfitGenerator({
       occasion: String(occasion || 'Creative Studio Workday'),
       style: String(style || 'Minimalist Tailoring'),
       budgetInr: Number(budgetInr || 15000),
@@ -143,9 +190,10 @@ aiRouter.post('/outfits/generate', requireAuth, async (req: AuthRequest, res) =>
       catalogSummary: catalog
         .map((p) => `${p.name} (₹${p.priceInr}, ${p.category})`)
         .join(', '),
-    });
+    }),
+    );
 
-    const remainingCredits = await consumeAiCredit(user.id, 1);
+    
     await logAiRequest(
       user.id,
       'outfit_generate',
@@ -156,28 +204,29 @@ aiRouter.post('/outfits/generate', requireAuth, async (req: AuthRequest, res) =>
 
     res.json({ result, remainingCredits });
   } catch (err) {
-    console.error('AI Outfit generator error:', err);
-    const msg = err instanceof Error ? err.message : 'Outfit generation failed.';
-    res.status(500).json({ error: msg });
+    sendAiError(res, err, 'Outfit generation failed.');
   }
 });
 
 aiRouter.post('/outfits/analyze', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.dbUser!;
+    if (rejectUnavailable(res, req.body ?? {}, { photoOptional: true })) return;
     const { base64Image, mimeType, description } = req.body ?? {};
     if (!base64Image && !description) {
       res.status(400).json({ error: 'Provide an outfit photo or garment description.' });
       return;
     }
 
-    const result = await runAiOutfitImageAnalysis({
+    const { result, remainingCredits } = await withAiCredits(user.id, 1, () =>
+      runAiOutfitImageAnalysis({
       base64Image: base64Image ? String(base64Image) : undefined,
       mimeType: mimeType ? String(mimeType) : undefined,
       description: description ? String(description) : undefined,
-    });
+    }),
+    );
 
-    const remainingCredits = await consumeAiCredit(user.id, 1);
+    
     await logAiRequest(
       user.id,
       'outfit_analyze',
@@ -188,37 +237,39 @@ aiRouter.post('/outfits/analyze', requireAuth, async (req: AuthRequest, res) => 
 
     res.json({ result, remainingCredits });
   } catch (err) {
-    console.error('AI Outfit analyze error:', err);
-    const msg = err instanceof Error ? err.message : 'Outfit analysis failed.';
-    res.status(500).json({ error: msg });
+    sendAiError(res, err, 'Outfit analysis failed.');
   }
 });
 
 aiRouter.post('/visual-search', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.dbUser!;
+    if (rejectUnavailable(res, { ...(req.body ?? {}), description: req.body?.queryText }, { photoOptional: true })) return;
     const { queryText, base64Image, mimeType } = req.body ?? {};
     const catalog = await db.select().from(products).limit(30);
 
-    const searchRes = await runAiVisualSearch({
-      queryText: String(queryText || 'Editorial monochrome outerwear and sculptural leather bag'),
-      base64Image: base64Image ? String(base64Image) : undefined,
-      mimeType: mimeType ? String(mimeType) : undefined,
-      catalogItems: catalog.map((c) => ({
-        id: c.id,
-        name: c.name,
-        category: c.category,
-        colors: c.colors,
-        priceInr: c.priceInr,
-      })),
-    });
+    const { result: searchRes, remainingCredits } = await withAiCredits(user.id, 1, () =>
+      runAiVisualSearch({
+        queryText: String(queryText || 'Editorial monochrome outerwear and sculptural leather bag'),
+        base64Image: base64Image ? String(base64Image) : undefined,
+        mimeType: mimeType ? String(mimeType) : undefined,
+        catalogItems: catalog.map((c) => ({
+          id: c.id,
+          name: c.name,
+          category: c.category,
+          colors: c.colors,
+          priceInr: c.priceInr,
+        })),
+      }),
+    );
 
-    const matchedProducts =
-      searchRes.matchedProductIds.length > 0
-        ? await db.select().from(products).where(inArray(products.id, searchRes.matchedProductIds))
-        : catalog.slice(0, 3);
+    // Only trust ids from the shortlist we sent; the model may invent or mangle them.
+    const shortlist = new Set(catalog.map((c) => c.id));
+    const ids = (Array.isArray(searchRes.matchedProductIds) ? searchRes.matchedProductIds : [])
+      .map(Number)
+      .filter((n: number) => Number.isInteger(n) && shortlist.has(n));
+    const matchedProducts = ids.length > 0 ? catalog.filter((c) => ids.includes(c.id)) : catalog.slice(0, 3);
 
-    const remainingCredits = await consumeAiCredit(user.id, 1);
     await logAiRequest(user.id, 'visual_search', 1, String(queryText || 'Image search'), searchRes);
 
     res.json({
@@ -227,25 +278,41 @@ aiRouter.post('/visual-search', requireAuth, async (req: AuthRequest, res) => {
       remainingCredits,
     });
   } catch (err) {
-    console.error('Visual search error:', err);
-    const msg = err instanceof Error ? err.message : 'Visual search failed.';
-    res.status(500).json({ error: msg });
+    sendAiError(res, err, 'Visual search failed.');
   }
 });
 
 aiRouter.post('/virtual-tryon', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.dbUser!;
+    if (rejectUnavailable(res, { ...(req.body ?? {}), description: 'product context' }, { photoOptional: true })) return;
     const { productId, consentAccepted, bodyNotes, base64Image, mimeType } = req.body ?? {};
     if (!consentAccepted) {
       res.status(400).json({ error: 'Explicit photo processing consent is required for Virtual Try-On.' });
       return;
     }
 
+    const pid = Number(productId);
+    if (!Number.isInteger(pid) || pid < 1) {
+      res.status(400).json({ error: 'Choose a product to try on.' });
+      return;
+    }
     const [product] = await db
-      .select()
+      .select({
+        id: products.id,
+        brandId: products.brandId,
+        brandName: brands.name,
+        name: products.name,
+        category: products.category,
+        colors: products.colors,
+        imageUrl: products.imageUrl,
+        priceInr: products.priceInr,
+        discountPct: products.discountPct,
+        sizes: products.sizes,
+      })
       .from(products)
-      .where(eq(products.id, Number(productId)))
+      .innerJoin(brands, eq(products.brandId, brands.id))
+      .where(eq(products.id, pid))
       .limit(1);
 
     if (!product) {
@@ -253,13 +320,15 @@ aiRouter.post('/virtual-tryon', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    const analysis = await runAiOutfitImageAnalysis({
+    const { result: analysis, remainingCredits } = await withAiCredits(user.id, 2, () =>
+      runAiOutfitImageAnalysis({
       base64Image: base64Image ? String(base64Image) : undefined,
       mimeType: mimeType ? String(mimeType) : undefined,
       description: `Evaluate how "${product.name}" (${product.category}, colors: ${product.colors.join(', ')}) pairs with the user's look. User styling context: ${String(bodyNotes || 'Standard proportions, editorial layering')}. Note: provide drape and proportion guidance without promising exact garment sizing.`,
-    });
+    }),
+    );
 
-    const remainingCredits = await consumeAiCredit(user.id, 2);
+    
     await logAiRequest(user.id, 'virtual_tryon', 2, `Virtual Try-On: ${product.name}`, analysis);
 
     res.json({
@@ -270,28 +339,29 @@ aiRouter.post('/virtual-tryon', requireAuth, async (req: AuthRequest, res) => {
       remainingCredits,
     });
   } catch (err) {
-    console.error('Virtual try-on error:', err);
-    const msg = err instanceof Error ? err.message : 'Virtual try-on failed.';
-    res.status(500).json({ error: msg });
+    sendAiError(res, err, 'Virtual try-on failed.');
   }
 });
 
 aiRouter.post('/wardrobe/classify', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.dbUser!;
+    if (rejectUnavailable(res, req.body ?? {}, { photoOptional: true })) return;
     const { base64Image, mimeType, description } = req.body ?? {};
     if (!base64Image && !description) {
       res.status(400).json({ error: 'Provide a garment image or short description to auto-classify.' });
       return;
     }
 
-    const classification = await runAiWardrobeClassify({
+    const { result: classification, remainingCredits } = await withAiCredits(user.id, 1, () =>
+      runAiWardrobeClassify({
       base64Image: base64Image ? String(base64Image) : undefined,
       mimeType: mimeType ? String(mimeType) : undefined,
       description: String(description || 'Garment photo upload'),
-    });
+    }),
+    );
 
-    const remainingCredits = await consumeAiCredit(user.id, 1);
+    
     await logAiRequest(
       user.id,
       'wardrobe_classify',
@@ -302,8 +372,6 @@ aiRouter.post('/wardrobe/classify', requireAuth, async (req: AuthRequest, res) =
 
     res.json({ result: classification, classification, remainingCredits });
   } catch (err) {
-    console.error('AI Wardrobe classify error:', err);
-    const msg = err instanceof Error ? err.message : 'Garment classification failed.';
-    res.status(500).json({ error: msg });
+    sendAiError(res, err, 'Garment classification failed.');
   }
 });

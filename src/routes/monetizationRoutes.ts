@@ -28,10 +28,12 @@ import { ensureSeeded } from '../services/seedService.ts';
 import {
   getLedgerBalance,
   getOrCreateLedgerAccount,
+  lockLedgerAccount,
   recordBalancedLedgerTransfer,
 } from '../services/ledgerService.ts';
+import { validateIdParams } from '../middleware/params.ts';
 
-export const monetizationRouter = Router();
+export const monetizationRouter = validateIdParams(Router());
 
 // --- SUBSCRIPTIONS & PLANS ---
 
@@ -74,6 +76,8 @@ monetizationRouter.get('/coupons/validate', async (req, res) => {
   }
 });
 
+class CheckoutError extends Error {}
+
 monetizationRouter.post('/subscriptions/checkout', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.dbUser!;
@@ -86,8 +90,20 @@ monetizationRouter.post('/subscriptions/checkout', requireAuth, async (req: Auth
       .where(eq(subscriptionPlans.slug, String(planSlug)))
       .limit(1);
 
-    if (!plan) {
+    if (!plan || !plan.isActive) {
       res.status(404).json({ error: 'Subscription plan not found.' });
+      return;
+    }
+
+    // Re-buying the plan you already have would just reset your AI credits.
+    const [current] = await db
+      .select({ id: subscriptions.id, planId: subscriptions.planId })
+      .from(subscriptions)
+      .where(and(eq(subscriptions.userId, user.id), eq(subscriptions.status, 'active')))
+      .orderBy(desc(subscriptions.createdAt))
+      .limit(1);
+    if (current?.planId === plan.id) {
+      res.status(409).json({ error: `You are already on ${plan.name}.` });
       return;
     }
 
@@ -95,65 +111,88 @@ monetizationRouter.post('/subscriptions/checkout', requireAuth, async (req: Auth
     let appliedCode = '';
     let discountInr = 0;
 
-    if (typeof couponCode === 'string' && couponCode.trim() && baseAmountInr > 0) {
-      const cleanCode = couponCode.trim().toUpperCase();
-      const [coupon] = await db.select().from(coupons).where(eq(coupons.code, cleanCode)).limit(1);
-      if (coupon && coupon.isActive && coupon.usedCount < coupon.maxUses) {
-        appliedCode = coupon.code;
-        discountInr =
-          coupon.discountType === 'percent'
-            ? Math.round((baseAmountInr * coupon.discountValue) / 100)
-            : coupon.discountValue;
-        discountInr = Math.min(baseAmountInr, Math.max(0, discountInr));
-        await db
-          .update(coupons)
-          .set({ usedCount: sql`${coupons.usedCount} + 1` })
-          .where(eq(coupons.id, coupon.id));
-      }
-    }
-
-    const amountInr = Math.max(0, baseAmountInr - discountInr);
     const periodDays = cycle === 'yearly' ? 365 : 30;
     const periodEnd = new Date(Date.now() + periodDays * 24 * 60 * 60 * 1000);
 
-    const [sub] = await db
-      .insert(subscriptions)
-      .values({
-        userId: user.id,
-        planId: plan.id,
-        billingCycle: cycle,
-        couponCode: appliedCode,
-        discountInr,
-        status: 'active',
-        currentPeriodEnd: periodEnd,
-      })
-      .returning();
+    const { sub, amountInr } = await db.transaction(async (tx) => {
+      if (typeof couponCode === 'string' && couponCode.trim() && baseAmountInr > 0) {
+        const cleanCode = couponCode.trim().toUpperCase().slice(0, 40);
+        // Claim one use atomically: expiry, active flag and the usage cap are all checked in the same UPDATE.
+        const [coupon] = await tx
+          .update(coupons)
+          .set({ usedCount: sql`${coupons.usedCount} + 1` })
+          .where(
+            and(
+              eq(coupons.code, cleanCode),
+              eq(coupons.isActive, true),
+              sql`${coupons.usedCount} < ${coupons.maxUses}`,
+              sql`(${coupons.expiresAt} IS NULL OR ${coupons.expiresAt} > now())`,
+            ),
+          )
+          .returning();
+        if (!coupon) throw new CheckoutError('This coupon is invalid, expired or fully used.');
+        appliedCode = coupon.code;
+        discountInr =
+          coupon.discountType === 'percent'
+            ? Math.round((baseAmountInr * Math.min(100, coupon.discountValue)) / 100)
+            : coupon.discountValue;
+        discountInr = Math.min(baseAmountInr, Math.max(0, discountInr));
+      }
 
-    // Update monthly AI credits allocation
-    await db
-      .insert(aiCredits)
-      .values({ userId: user.id, balance: plan.aiCreditsMonthly, monthlyUsed: 0 })
-      .onConflictDoUpdate({
-        target: aiCredits.userId,
-        set: { balance: plan.aiCreditsMonthly, updatedAt: new Date() },
-      });
+      const total = Math.max(0, baseAmountInr - discountInr);
 
-    if (amountInr > 0) {
-      const userBilling = await getOrCreateLedgerAccount(user.id, 'brand_billing');
-      const platformRev = await getOrCreateLedgerAccount(null, 'platform_revenue');
-      await recordBalancedLedgerTransfer({
-        debitAccountId: userBilling.id,
-        creditAccountId: platformRev.id,
-        amountInr,
-        referenceType: 'subscription',
-        referenceId: String(sub.id),
-        description: `${plan.name} (${cycle}) Subscription${appliedCode ? ` [${appliedCode}]` : ''}`,
-        idempotencyKey: `sub_${sub.id}`,
-      });
-    }
+      // One active subscription per user: the old one ends when the new plan starts.
+      await tx
+        .update(subscriptions)
+        .set({ status: 'cancelled' })
+        .where(and(eq(subscriptions.userId, user.id), eq(subscriptions.status, 'active')));
+
+      const [created] = await tx
+        .insert(subscriptions)
+        .values({
+          userId: user.id,
+          planId: plan.id,
+          billingCycle: cycle,
+          couponCode: appliedCode,
+          discountInr,
+          status: 'active',
+          currentPeriodEnd: periodEnd,
+        })
+        .returning();
+
+      await tx
+        .insert(aiCredits)
+        .values({ userId: user.id, balance: plan.aiCreditsMonthly, monthlyUsed: 0 })
+        .onConflictDoUpdate({
+          target: aiCredits.userId,
+          set: { balance: plan.aiCreditsMonthly, updatedAt: new Date() },
+        });
+
+      if (total > 0) {
+        const userBilling = await getOrCreateLedgerAccount(user.id, 'brand_billing', tx);
+        const platformRev = await getOrCreateLedgerAccount(null, 'platform_revenue', tx);
+        await recordBalancedLedgerTransfer(
+          {
+            debitAccountId: userBilling.id,
+            creditAccountId: platformRev.id,
+            amountInr: total,
+            referenceType: 'subscription',
+            referenceId: String(created.id),
+            description: `${plan.name} (${cycle}) Subscription${appliedCode ? ` [${appliedCode}]` : ''}`,
+            idempotencyKey: `sub_${created.id}`,
+          },
+          tx,
+        );
+      }
+      return { sub: created, amountInr: total };
+    });
 
     res.status(201).json({ subscription: sub, plan, discountInr, finalAmountInr: amountInr });
   } catch (err) {
+    if (err instanceof CheckoutError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
     console.error('Subscription checkout error:', err);
     res.status(500).json({ error: 'Failed to process subscription checkout.' });
   }
@@ -227,8 +266,13 @@ monetizationRouter.post('/subscriptions/cancel', requireAuth, async (req: AuthRe
 monetizationRouter.post('/payments/webhook', async (req, res) => {
   try {
     const signature = String(req.headers['x-razorpay-signature'] || '');
-    const secret = process.env.PAYMENT_WEBHOOK_SECRET || 'whsec_fashionverse_dev_secret';
-    const rawBody = JSON.stringify(req.body ?? {});
+    const secret = process.env.PAYMENT_WEBHOOK_SECRET;
+    if (!secret) {
+      // Never fall back to a well-known default: anyone could forge "payment captured" events.
+      res.status(503).json({ error: 'Payment webhooks are not configured (set PAYMENT_WEBHOOK_SECRET).' });
+      return;
+    }
+    const rawBody = (req as unknown as { rawBody?: Buffer }).rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
     const expected = createHmac('sha256', secret).update(rawBody).digest('hex');
 
     if (
@@ -297,35 +341,36 @@ monetizationRouter.post('/payouts/request', requireAuth, async (req: AuthRequest
     const amountInr = Number(req.body?.amountInr);
     const payoutMethod = String(req.body?.payoutMethod || '').trim();
 
-    if (!Number.isFinite(amountInr) || amountInr < 100 || !payoutMethod) {
-      res.status(400).json({ error: 'Minimum payout is ₹100 with a valid UPI or bank reference.' });
+    if (!Number.isInteger(amountInr) || amountInr < 100 || amountInr > 10_000_000 || !payoutMethod) {
+      res.status(400).json({ error: 'Minimum payout is ₹100 (whole rupees) with a valid UPI or bank reference.' });
       return;
     }
 
-    const creatorAcc = await getOrCreateLedgerAccount(user.id, 'creator_payable');
-    const stylistAcc = await getOrCreateLedgerAccount(user.id, 'stylist_payable');
-    const totalBalance = (await getLedgerBalance(creatorAcc.id)) + (await getLedgerBalance(stylistAcc.id));
+    const created = await db.transaction(async (tx) => {
+      const creatorAcc = await getOrCreateLedgerAccount(user.id, 'creator_payable', tx);
+      const stylistAcc = await getOrCreateLedgerAccount(user.id, 'stylist_payable', tx);
+      // Serialise this user's payout requests: parallel requests must not all see the same balance.
+      await lockLedgerAccount(tx, creatorAcc.id);
+      const totalBalance = (await getLedgerBalance(creatorAcc.id, tx)) + (await getLedgerBalance(stylistAcc.id, tx));
 
-    const existingPending = await db
-      .select()
-      .from(payoutRequests)
-      .where(and(eq(payoutRequests.userId, user.id), eq(payoutRequests.status, 'pending')));
-    const reserved = existingPending.reduce((s, p) => s + p.amountInr, 0);
+      const existingPending = await tx
+        .select({ amountInr: payoutRequests.amountInr })
+        .from(payoutRequests)
+        .where(and(eq(payoutRequests.userId, user.id), eq(payoutRequests.status, 'pending')));
+      const reserved = existingPending.reduce((sum, p) => sum + p.amountInr, 0);
+      if (amountInr > totalBalance - reserved) return null;
 
-    if (amountInr > totalBalance - reserved) {
+      const [row] = await tx
+        .insert(payoutRequests)
+        .values({ userId: user.id, amountInr, payoutMethod: payoutMethod.slice(0, 120), status: 'pending' })
+        .returning();
+      return row;
+    });
+
+    if (!created) {
       res.status(400).json({ error: 'Requested payout exceeds your available withdrawable ledger balance.' });
       return;
     }
-
-    const [created] = await db
-      .insert(payoutRequests)
-      .values({
-        userId: user.id,
-        amountInr,
-        payoutMethod: payoutMethod.slice(0, 120),
-        status: 'pending',
-      })
-      .returning();
 
     res.status(201).json({ payoutRequest: created });
   } catch (err) {
@@ -410,6 +455,21 @@ monetizationRouter.post('/stylists/services', requireAuth, async (req: AuthReque
   try {
     const user = req.dbUser!;
     const { title, description, durationMinutes, priceInr, deliveryMode } = req.body ?? {};
+    const cleanTitle = typeof title === 'string' ? title.trim().slice(0, 120) : '';
+    const price = priceInr === undefined || priceInr === '' ? 2500 : Number(priceInr);
+    const minutes = durationMinutes === undefined || durationMinutes === '' ? 60 : Number(durationMinutes);
+    if (!cleanTitle) {
+      res.status(400).json({ error: 'Give the styling service a title.' });
+      return;
+    }
+    if (!Number.isInteger(price) || price < 100 || price > 500_000) {
+      res.status(400).json({ error: 'Price must be a whole amount between ₹100 and ₹5,00,000.' });
+      return;
+    }
+    if (!Number.isInteger(minutes) || minutes < 15 || minutes > 480) {
+      res.status(400).json({ error: 'Duration must be between 15 and 480 minutes.' });
+      return;
+    }
     let [stylist] = await db.select().from(stylists).where(eq(stylists.userId, user.id)).limit(1);
 
     if (!stylist) {
@@ -419,7 +479,7 @@ monetizationRouter.post('/stylists/services', requireAuth, async (req: AuthReque
           userId: user.id,
           specialty: 'Personal Editorial Styling',
           bio: user.bio || 'Independent fashion stylist on FashionVerse.',
-          hourlyRateInr: Number(priceInr || 2500),
+          hourlyRateInr: price,
         })
         .returning();
     }
@@ -428,10 +488,10 @@ monetizationRouter.post('/stylists/services', requireAuth, async (req: AuthReque
       .insert(stylingServices)
       .values({
         stylistId: stylist.id,
-        title: String(title).slice(0, 120),
-        description: String(description || '').slice(0, 500),
-        durationMinutes: Number(durationMinutes || 60),
-        priceInr: Number(priceInr || 2500),
+        title: cleanTitle,
+        description: typeof description === 'string' ? description.slice(0, 500) : '',
+        durationMinutes: minutes,
+        priceInr: price,
         deliveryMode: deliveryMode === 'in_person' ? 'in_person' : 'online',
       })
       .returning();
@@ -468,12 +528,15 @@ monetizationRouter.get('/bookings', requireAuth, async (req: AuthRequest, res) =
       .from(bookings)
       .innerJoin(stylingServices, eq(bookings.serviceId, stylingServices.id))
       .innerJoin(users, eq(bookings.clientUserId, users.id))
-      .orderBy(desc(bookings.createdAt));
+      .where(
+        myStylist
+          ? or(eq(bookings.clientUserId, user.id), eq(bookings.stylistId, myStylist.id))
+          : eq(bookings.clientUserId, user.id),
+      )
+      .orderBy(desc(bookings.createdAt))
+      .limit(200);
 
-    const mine = rows.filter(
-      (b) => b.clientUserId === user.id || (myStylist && b.stylistId === myStylist.id),
-    );
-    res.json({ bookings: mine });
+    res.json({ bookings: rows });
   } catch (err) {
     console.error('Bookings fetch error:', err);
     res.status(500).json({ error: 'Failed to load bookings.' });
@@ -484,10 +547,15 @@ monetizationRouter.post('/bookings', requireAuth, async (req: AuthRequest, res) 
   try {
     const user = req.dbUser!;
     const { serviceId, scheduledSlot, notes } = req.body ?? {};
+    const sid = Number(serviceId);
+    if (!Number.isInteger(sid) || sid < 1) {
+      res.status(400).json({ error: 'Choose a styling service to book.' });
+      return;
+    }
     const [service] = await db
       .select()
       .from(stylingServices)
-      .where(eq(stylingServices.id, Number(serviceId)))
+      .where(eq(stylingServices.id, sid))
       .limit(1);
 
     if (!service) {
@@ -496,6 +564,10 @@ monetizationRouter.post('/bookings', requireAuth, async (req: AuthRequest, res) 
     }
 
     const [stylist] = await db.select().from(stylists).where(eq(stylists.id, service.stylistId)).limit(1);
+    if (stylist?.userId === user.id) {
+      res.status(400).json({ error: "You can't book your own styling service." });
+      return;
+    }
     const [feeSetting] = await db
       .select()
       .from(platformSettings)
@@ -503,31 +575,37 @@ monetizationRouter.post('/bookings', requireAuth, async (req: AuthRequest, res) 
       .limit(1);
     const feePct = feeSetting ? Number(feeSetting.value) : 15;
 
-    const [created] = await db
-      .insert(bookings)
-      .values({
-        serviceId: service.id,
-        stylistId: service.stylistId,
-        clientUserId: user.id,
-        scheduledSlot: String(scheduledSlot || 'Tomorrow, 4:00 PM IST'),
-        notes: String(notes || '').slice(0, 400),
-        amountInr: service.priceInr,
-        platformFeePct: feePct,
-        status: 'confirmed',
-      })
-      .returning();
+    const created = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(bookings)
+        .values({
+          serviceId: service.id,
+          stylistId: service.stylistId,
+          clientUserId: user.id,
+          scheduledSlot: String(scheduledSlot || 'Tomorrow, 4:00 PM IST').slice(0, 80),
+          notes: String(notes || '').slice(0, 400),
+          amountInr: service.priceInr,
+          platformFeePct: feePct,
+          status: 'confirmed',
+        })
+        .returning();
 
-    // Escrow client payment
-    const clientBilling = await getOrCreateLedgerAccount(user.id, 'brand_billing');
-    const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow');
-    await recordBalancedLedgerTransfer({
-      debitAccountId: clientBilling.id,
-      creditAccountId: escrowAcc.id,
-      amountInr: service.priceInr,
-      referenceType: 'booking',
-      referenceId: String(created.id),
-      description: `Stylist Consultation Escrow: ${service.title}`,
-      idempotencyKey: `booking_escrow_${created.id}`,
+      // Escrow client payment
+      const clientBilling = await getOrCreateLedgerAccount(user.id, 'brand_billing', tx);
+      const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow', tx);
+      await recordBalancedLedgerTransfer(
+        {
+          debitAccountId: clientBilling.id,
+          creditAccountId: escrowAcc.id,
+          amountInr: service.priceInr,
+          referenceType: 'booking',
+          referenceId: String(row.id),
+          description: `Stylist Consultation Escrow: ${service.title}`,
+          idempotencyKey: `booking_escrow_${row.id}`,
+        },
+        tx,
+      );
+      return row;
     });
 
     if (stylist) {
@@ -549,10 +627,25 @@ monetizationRouter.post('/bookings', requireAuth, async (req: AuthRequest, res) 
 monetizationRouter.post('/bookings/:id/complete', requireAuth, async (req: AuthRequest, res) => {
   try {
     const bookingId = Number(req.params.id);
+    const user = req.dbUser!;
     const { reviewRating, reviewText } = req.body ?? {};
+    const rating = reviewRating === undefined || reviewRating === null || reviewRating === '' ? null : Number(reviewRating);
+    if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 5)) {
+      res.status(400).json({ error: 'Rating must be a whole number from 1 to 5.' });
+      return;
+    }
     const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId)).limit(1);
     if (!booking) {
       res.status(404).json({ error: 'Booking not found.' });
+      return;
+    }
+    // Only the client who paid confirms the session happened (or an admin resolving it).
+    if (booking.clientUserId !== user.id && user.role !== 'admin') {
+      res.status(403).json({ error: 'Only the client can mark this session as completed.' });
+      return;
+    }
+    if (booking.status !== 'confirmed') {
+      res.status(409).json({ error: `This booking is ${booking.status} and can't be completed.` });
       return;
     }
 
@@ -562,52 +655,74 @@ monetizationRouter.post('/bookings/:id/complete', requireAuth, async (req: AuthR
       return;
     }
 
-    if (booking.status !== 'completed') {
-      const platformFeeInr = Math.round((booking.amountInr * booking.platformFeePct) / 100);
-      const stylistShareInr = booking.amountInr - platformFeeInr;
+    const platformFeeInr = Math.round((booking.amountInr * booking.platformFeePct) / 100);
+    const stylistShareInr = booking.amountInr - platformFeeInr;
 
-      const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow');
-      const stylistAcc = await getOrCreateLedgerAccount(stylist.userId, 'stylist_payable');
-      const platformAcc = await getOrCreateLedgerAccount(null, 'platform_revenue');
+    const updated = await db.transaction(async (tx) => {
+      // Claim confirmed -> completed first: a cancel (refund) and a complete (payout) can never both happen.
+      const [claimed] = await tx
+        .update(bookings)
+        .set({
+          status: 'completed',
+          reviewRating: rating ?? booking.reviewRating,
+          reviewText: typeof reviewText === 'string' && reviewText.trim() ? reviewText.slice(0, 400) : booking.reviewText,
+        })
+        .where(and(eq(bookings.id, bookingId), eq(bookings.status, 'confirmed')))
+        .returning();
+      if (!claimed) return null;
 
-      await recordBalancedLedgerTransfer({
-        debitAccountId: escrowAcc.id,
-        creditAccountId: stylistAcc.id,
-        amountInr: stylistShareInr,
-        referenceType: 'booking',
-        referenceId: String(booking.id),
-        description: `Stylist Session Payout (Booking #${booking.id})`,
-        idempotencyKey: `booking_stylist_${booking.id}`,
-      });
-
-      if (platformFeeInr > 0) {
-        await recordBalancedLedgerTransfer({
-          debitAccountId: escrowAcc.id,
-          creditAccountId: platformAcc.id,
-          amountInr: platformFeeInr,
-          referenceType: 'booking',
-          referenceId: String(booking.id),
-          description: `Platform Stylist Commission (${booking.platformFeePct}%)`,
-          idempotencyKey: `booking_fee_${booking.id}`,
-        });
+      const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow', tx);
+      const stylistAcc = await getOrCreateLedgerAccount(stylist.userId, 'stylist_payable', tx);
+      const platformAcc = await getOrCreateLedgerAccount(null, 'platform_revenue', tx);
+      if (stylistShareInr > 0) {
+        await recordBalancedLedgerTransfer(
+          {
+            debitAccountId: escrowAcc.id,
+            creditAccountId: stylistAcc.id,
+            amountInr: stylistShareInr,
+            referenceType: 'booking',
+            referenceId: String(booking.id),
+            description: `Stylist Session Payout (Booking #${booking.id})`,
+            idempotencyKey: `booking_stylist_${booking.id}`,
+          },
+          tx,
+        );
       }
-    }
+      if (platformFeeInr > 0) {
+        await recordBalancedLedgerTransfer(
+          {
+            debitAccountId: escrowAcc.id,
+            creditAccountId: platformAcc.id,
+            amountInr: platformFeeInr,
+            referenceType: 'booking',
+            referenceId: String(booking.id),
+            description: `Platform Stylist Commission (${booking.platformFeePct}%)`,
+            idempotencyKey: `booking_fee_${booking.id}`,
+          },
+          tx,
+        );
+      }
 
-    const [updated] = await db
-      .update(bookings)
-      .set({
-        status: 'completed',
-        reviewRating: reviewRating ? Number(reviewRating) : booking.reviewRating,
-        reviewText: reviewText ? String(reviewText).slice(0, 400) : booking.reviewText,
-      })
-      .where(eq(bookings.id, bookingId))
-      .returning();
+      if (rating !== null) {
+        // Recompute from all reviews so the average and the count always agree.
+        const [agg] = await tx
+          .select({
+            count: sql<number>`count(*)::int`,
+            avg: sql<number>`coalesce(round(avg(${bookings.reviewRating})), 5)::int`,
+          })
+          .from(bookings)
+          .where(and(eq(bookings.stylistId, stylist.id), sql`${bookings.reviewRating} IS NOT NULL`));
+        await tx
+          .update(stylists)
+          .set({ reviewsCount: agg?.count ?? 0, ratingAvg: agg?.avg ?? 5 })
+          .where(eq(stylists.id, stylist.id));
+      }
+      return claimed;
+    });
 
-    if (reviewRating) {
-      await db
-        .update(stylists)
-        .set({ reviewsCount: sql`${stylists.reviewsCount} + 1` })
-        .where(eq(stylists.id, stylist.id));
+    if (!updated) {
+      res.status(409).json({ error: 'This booking was already closed.' });
+      return;
     }
 
     res.json({ booking: updated });
@@ -638,23 +753,33 @@ monetizationRouter.post('/bookings/:id/cancel', requireAuth, async (req: AuthReq
       return;
     }
 
-    const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow');
-    const clientBilling = await getOrCreateLedgerAccount(booking.clientUserId, 'brand_billing');
-    await recordBalancedLedgerTransfer({
-      debitAccountId: escrowAcc.id,
-      creditAccountId: clientBilling.id,
-      amountInr: booking.amountInr,
-      referenceType: 'booking',
-      referenceId: String(booking.id),
-      description: `Booking Cancelled Refund (#${booking.id})`,
-      idempotencyKey: `booking_cancel_refund_${booking.id}`,
+    const updated = await db.transaction(async (tx) => {
+      const [claimed] = await tx
+        .update(bookings)
+        .set({ status: 'cancelled' })
+        .where(and(eq(bookings.id, booking.id), inArray(bookings.status, ['pending', 'confirmed'])))
+        .returning();
+      if (!claimed) return null;
+      const escrowAcc = await getOrCreateLedgerAccount(null, 'escrow', tx);
+      const clientBilling = await getOrCreateLedgerAccount(booking.clientUserId, 'brand_billing', tx);
+      await recordBalancedLedgerTransfer(
+        {
+          debitAccountId: escrowAcc.id,
+          creditAccountId: clientBilling.id,
+          amountInr: booking.amountInr,
+          referenceType: 'booking',
+          referenceId: String(booking.id),
+          description: `Booking Cancelled Refund (#${booking.id})`,
+          idempotencyKey: `booking_cancel_refund_${booking.id}`,
+        },
+        tx,
+      );
+      return claimed;
     });
-
-    const [updated] = await db
-      .update(bookings)
-      .set({ status: 'cancelled' })
-      .where(eq(bookings.id, booking.id))
-      .returning();
+    if (!updated) {
+      res.status(409).json({ error: 'This booking was already closed.' });
+      return;
+    }
 
     res.json({ booking: updated });
   } catch (err) {
@@ -962,7 +1087,7 @@ monetizationRouter.post('/messages/:conversationId', requireAuth, async (req: Au
       .values({
         conversationId,
         senderId: req.dbUser!.id,
-        content: (content || (sharedPostId ? 'Shared a Lookbook post' : 'Shared a catalog piece')).slice(0, 1000),
+        content: (content || (sharedPostId ? 'Shared a look' : 'Shared a product')).slice(0, 1000),
         sharedPostId,
         sharedProductId,
       })

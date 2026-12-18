@@ -13,8 +13,9 @@ import {
 } from '../db/schema.ts';
 import { optionalAuth, requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { isUploadUrl } from '../services/uploadService.ts';
+import { validateIdParams } from '../middleware/params.ts';
 
-export const resaleRouter = Router();
+export const resaleRouter = validateIdParams(Router());
 
 // ---------------------------------------------------------------------------
 // Rules and constants
@@ -399,6 +400,8 @@ resaleRouter.patch('/resale/listings/:id', requireAuth, async (req: AuthRequest,
       if (current.sellerId !== user.id) throw new HttpError(403, 'Only the seller can edit this listing.');
       if (current.status === 'sold') throw new HttpError(409, 'A sold listing can no longer be edited.');
       if (current.status === 'removed') throw new HttpError(409, 'This listing was removed.');
+      // The buyer agreed to these details; changing them mid-deal would be a bait-and-switch.
+      if (current.status === 'reserved') throw new HttpError(409, 'A reserved listing cannot be edited until the deal completes or is cancelled.');
 
       const fields = buildListingFields(body, current as Partial<ListingFields>, current.imageUrls);
       const [updated] = await tx
@@ -523,6 +526,18 @@ resaleRouter.get('/resale/listings', optionalAuth, async (req: AuthRequest, res)
   }
 });
 
+/** One counted view per viewer per listing per hour (in memory; enough to stop refresh-inflation). */
+const recentViews = new Map<string, number>();
+function countView(listingId: number, viewerKey: string): boolean {
+  const key = `${listingId}:${viewerKey}`;
+  const now = Date.now();
+  const last = recentViews.get(key);
+  if (last && now - last < 60 * 60 * 1000) return false;
+  if (recentViews.size > 50_000) recentViews.clear();
+  recentViews.set(key, now);
+  return true;
+}
+
 resaleRouter.get('/resale/listings/:id', optionalAuth, async (req: AuthRequest, res) => {
   try {
     const viewer = req.dbUser;
@@ -544,7 +559,7 @@ resaleRouter.get('/resale/listings/:id', optionalAuth, async (req: AuthRequest, 
     }
 
     let viewsCount = row.listing.viewsCount;
-    if (!isOwner) {
+    if (!isOwner && countView(id, viewer?.id ? `u${viewer.id}` : `ip${req.ip || ''}`)) {
       const [updated] = await db
         .update(resaleListings)
         .set({ viewsCount: sql`${resaleListings.viewsCount} + 1` })

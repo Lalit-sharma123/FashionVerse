@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { colorSwatch, styleMatch } from '../lib/fashionSocial.ts';
 import {
   Award,
   BadgeCheck,
@@ -559,6 +560,8 @@ export function UserProfileView({
             </p>
           </div>
 
+          <StyleDna profile={profile} viewer={isOwnProfile ? null : currentUser} />
+
           {profile.badges.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {profile.badges.map((b) => (
@@ -1025,6 +1028,72 @@ export function UserProfileView({
         </div>
       )}
       </div>
+    </div>
+  );
+}
+
+/** A profile's fashion identity at a glance, plus how closely it matches the viewer's taste. */
+function StyleDna({
+  profile,
+  viewer,
+}: {
+  profile: { fashionInterests: string[]; favoriteStyles?: string[]; preferredColors: string[]; favoriteBrands?: string[] };
+  viewer: UserProfile | null;
+}) {
+  const styles = [...new Set([...(profile.favoriteStyles ?? []), ...profile.fashionInterests])].slice(0, 5);
+  const colors = profile.preferredColors.slice(0, 6);
+  const brands = (profile.favoriteBrands ?? []).slice(0, 3);
+  if (!styles.length && !colors.length && !brands.length) return null;
+
+  const match = viewer
+    ? styleMatch(
+        { styles: [...(viewer.favoriteStyles ?? []), ...viewer.fashionInterests], colors: viewer.preferredColors, brands: viewer.favoriteBrands },
+        { styles, colors: profile.preferredColors, brands: profile.favoriteBrands },
+      )
+    : null;
+
+  return (
+    <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-violet-700 dark:text-violet-400">Style DNA</p>
+        {match !== null && (
+          <span
+            className="px-2 py-0.5 rounded-full bg-violet-50 dark:bg-violet-950/60 text-violet-800 dark:text-violet-200 text-xs font-semibold tabular-nums"
+            title="How much your styles, colours and favourite brands overlap"
+          >
+            {match}% style match
+          </span>
+        )}
+      </div>
+      {styles.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {styles.map((st) => (
+            <span key={st} className="px-2.5 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-900 text-xs font-medium">
+              {st}
+            </span>
+          ))}
+        </div>
+      )}
+      {(colors.length > 0 || brands.length > 0) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-neutral-500">
+          {colors.length > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="flex -space-x-1">
+                {colors.map((c) => (
+                  <span
+                    key={c}
+                    title={c}
+                    className="w-4 h-4 rounded-full ring-2 ring-white dark:ring-black"
+                    style={{ background: colorSwatch(c) }}
+                  />
+                ))}
+              </span>
+              Palette
+            </span>
+          )}
+          {brands.length > 0 && <span>Loves {brands.join(', ')}</span>}
+        </div>
+      )}
     </div>
   );
 }

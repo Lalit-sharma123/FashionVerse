@@ -74,6 +74,9 @@ export interface FeedPost {
   mediaUrls?: string[];
   videoUrl?: string;
   category: string;
+  lookType?: string;
+  occasion?: string;
+  wornPieces?: Array<{ name: string; brand: string; category: string; color: string; productId?: number }>;
   hashtags: string[];
   taggedProductIds: number[];
   taggedCreatorUsernames?: string[];

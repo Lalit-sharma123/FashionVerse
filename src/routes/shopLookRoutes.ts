@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { optionalAuth, requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { buildLookResponse, canViewPost, getOrCreateLook, loadPost, refreshLook } from '../services/shopLookService.ts';
+import { validateIdParams } from '../middleware/params.ts';
 
-export const shopLookRouter = Router();
+export const shopLookRouter = validateIdParams(Router());
 
 function parsePostId(raw: unknown): number | null {
   if (typeof raw !== 'string' || !/^\d{1,10}$/.test(raw)) return null;

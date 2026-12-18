@@ -36,6 +36,13 @@ async def lifespan(_app: FastAPI):
         db.close_pool()
 
 
+if not settings.token:
+    import logging
+    logging.getLogger("fit_engine").warning(
+        "FIT_ENGINE_TOKEN is not set: /v1/ endpoints accept requests without a token. "
+        "Set it (and the same value for the web app) before exposing this service beyond a private network."
+    )
+
 app = FastAPI(title="FashionVerse fit-engine", version="1.0.0", lifespan=lifespan)
 
 

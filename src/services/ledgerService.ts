@@ -10,43 +10,74 @@ export type LedgerAccountType =
   | 'platform_revenue'
   | 'escrow';
 
+/** The database handle or an open transaction: every helper can join the caller's transaction. */
+export type DbExecutor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export class InsufficientFundsError extends Error {
+  constructor(public available: number) {
+    super('Insufficient balance for this transfer.');
+  }
+}
+
+function accountWhere(userId: number | null, accountType: LedgerAccountType) {
+  return userId === null
+    ? and(isNull(ledgerAccounts.userId), eq(ledgerAccounts.accountType, accountType))
+    : and(eq(ledgerAccounts.userId, userId), eq(ledgerAccounts.accountType, accountType));
+}
+
+/** Find or create the account. Safe under concurrency thanks to the unique indexes on ledger_accounts. */
 export async function getOrCreateLedgerAccount(
   userId: number | null,
   accountType: LedgerAccountType,
+  exec: DbExecutor = db,
 ) {
-  const existing = await db
-    .select()
-    .from(ledgerAccounts)
-    .where(
-      userId === null
-        ? and(isNull(ledgerAccounts.userId), eq(ledgerAccounts.accountType, accountType))
-        : and(eq(ledgerAccounts.userId, userId), eq(ledgerAccounts.accountType, accountType)),
-    )
-    .limit(1);
-
-  if (existing.length > 0) return existing[0];
-
-  const [created] = await db
-    .insert(ledgerAccounts)
-    .values({ userId, accountType, currency: 'INR' })
-    .returning();
+  const [existing] = await exec.select().from(ledgerAccounts).where(accountWhere(userId, accountType)).orderBy(ledgerAccounts.id).limit(1);
+  if (existing) return existing;
+  await exec.insert(ledgerAccounts).values({ userId, accountType, currency: 'INR' }).onConflictDoNothing();
+  const [created] = await exec.select().from(ledgerAccounts).where(accountWhere(userId, accountType)).orderBy(ledgerAccounts.id).limit(1);
   return created;
 }
 
-export async function recordBalancedLedgerTransfer(params: {
-  debitAccountId: number;
-  creditAccountId: number;
-  amountInr: number;
-  referenceType: string;
-  referenceId: string;
-  description: string;
-  idempotencyKey: string;
-}) {
-  if (params.amountInr <= 0) {
-    throw new Error('Transfer amount must be positive.');
+export async function getLedgerBalance(accountId: number, exec: DbExecutor = db): Promise<number> {
+  const rows = await exec
+    .select({
+      credits: sql<number>`COALESCE(SUM(CASE WHEN ${ledgerEntries.direction} = 'credit' THEN ${ledgerEntries.amountInr} ELSE 0 END), 0)`,
+      debits: sql<number>`COALESCE(SUM(CASE WHEN ${ledgerEntries.direction} = 'debit' THEN ${ledgerEntries.amountInr} ELSE 0 END), 0)`,
+    })
+    .from(ledgerEntries)
+    .where(eq(ledgerEntries.accountId, accountId));
+
+  const row = rows[0];
+  return Number(row?.credits ?? 0) - Number(row?.debits ?? 0);
+}
+
+/**
+ * Serialise money movements on one account for the rest of the transaction
+ * (concurrent payouts or escrow releases wait instead of all reading the same balance).
+ */
+export async function lockLedgerAccount(tx: DbExecutor, accountId: number) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${7_000_000_000 + accountId})`);
+}
+
+export async function recordBalancedLedgerTransfer(
+  params: {
+    debitAccountId: number;
+    creditAccountId: number;
+    amountInr: number;
+    referenceType: string;
+    referenceId: string;
+    description: string;
+    idempotencyKey: string;
+    /** Refuse the transfer if the debited account would go below zero (escrow and payable accounts). */
+    requireFunds?: boolean;
+  },
+  exec?: DbExecutor,
+) {
+  if (!Number.isInteger(params.amountInr) || params.amountInr <= 0) {
+    throw new Error('Transfer amount must be a positive whole number of rupees.');
   }
 
-  return db.transaction(async (tx) => {
+  const run = async (tx: DbExecutor) => {
     const existing = await tx
       .select()
       .from(ledgerEntries)
@@ -57,8 +88,13 @@ export async function recordBalancedLedgerTransfer(params: {
       return { duplicate: true, transactionGroupId: existing[0].transactionGroupId };
     }
 
-    const groupId = randomUUID();
+    if (params.requireFunds) {
+      await lockLedgerAccount(tx, params.debitAccountId);
+      const available = await getLedgerBalance(params.debitAccountId, tx);
+      if (available < params.amountInr) throw new InsufficientFundsError(available);
+    }
 
+    const groupId = randomUUID();
     await tx.insert(ledgerEntries).values([
       {
         transactionGroupId: groupId,
@@ -83,18 +119,7 @@ export async function recordBalancedLedgerTransfer(params: {
     ]);
 
     return { duplicate: false, transactionGroupId: groupId };
-  });
-}
+  };
 
-export async function getLedgerBalance(accountId: number): Promise<number> {
-  const rows = await db
-    .select({
-      credits: sql<number>`COALESCE(SUM(CASE WHEN ${ledgerEntries.direction} = 'credit' THEN ${ledgerEntries.amountInr} ELSE 0 END), 0)`,
-      debits: sql<number>`COALESCE(SUM(CASE WHEN ${ledgerEntries.direction} = 'debit' THEN ${ledgerEntries.amountInr} ELSE 0 END), 0)`,
-    })
-    .from(ledgerEntries)
-    .where(eq(ledgerEntries.accountId, accountId));
-
-  const row = rows[0];
-  return Number(row?.credits ?? 0) - Number(row?.debits ?? 0);
+  return exec ? run(exec) : db.transaction(run);
 }

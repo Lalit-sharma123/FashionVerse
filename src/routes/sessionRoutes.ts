@@ -13,8 +13,9 @@ import {
   signSessionToken,
   verifyPassword,
 } from '../services/authService.ts';
+import { validateIdParams } from '../middleware/params.ts';
 
-export const sessionRouter = Router();
+export const sessionRouter = validateIdParams(Router());
 
 const MAX_FAILED_ATTEMPTS = 10;
 const LOCK_MINUTES = 15;
@@ -122,12 +123,12 @@ sessionRouter.post('/login', authAttemptLimiter, async (req, res) => {
     }
 
     if (!(await verifyPassword(password, cred.passwordHash))) {
-      const failed = cred.failedAttempts + 1;
+      // Count in SQL so parallel wrong guesses can't overwrite each other's increment.
       await db
         .update(userCredentials)
         .set({
-          failedAttempts: failed >= MAX_FAILED_ATTEMPTS ? 0 : failed,
-          lockedUntil: failed >= MAX_FAILED_ATTEMPTS ? new Date(Date.now() + LOCK_MINUTES * 60_000) : cred.lockedUntil,
+          failedAttempts: sql`CASE WHEN ${userCredentials.failedAttempts} + 1 >= ${MAX_FAILED_ATTEMPTS} THEN 0 ELSE ${userCredentials.failedAttempts} + 1 END`,
+          lockedUntil: sql`CASE WHEN ${userCredentials.failedAttempts} + 1 >= ${MAX_FAILED_ATTEMPTS} THEN now() + make_interval(mins => ${LOCK_MINUTES}) ELSE ${userCredentials.lockedUntil} END`,
         })
         .where(eq(userCredentials.id, cred.id));
       invalid();
@@ -145,7 +146,12 @@ sessionRouter.post('/login', authAttemptLimiter, async (req, res) => {
       res.status(403).json({ error: 'This account has been suspended.' });
       return;
     }
-    res.json({ token: signSessionToken(user.id, cred.sessionVersion), user });
+    // Signing in again reactivates a deactivated account (as on most social apps).
+    let signedIn = user;
+    if (!user.isActive) {
+      [signedIn] = await db.update(users).set({ isActive: true, updatedAt: new Date() }).where(eq(users.id, user.id)).returning();
+    }
+    res.json({ token: signSessionToken(user.id, cred.sessionVersion), user: signedIn, reactivated: !user.isActive });
   } catch (err) {
     console.error('Login failed:', err);
     res.status(500).json({ error: 'Could not sign in.' });
@@ -154,11 +160,16 @@ sessionRouter.post('/login', authAttemptLimiter, async (req, res) => {
 
 /** Ends every session of this account (all devices). */
 sessionRouter.post('/logout-all', requireAuth, async (req: AuthRequest, res) => {
-  await db
-    .update(userCredentials)
-    .set({ sessionVersion: sql`${userCredentials.sessionVersion} + 1`, updatedAt: new Date() })
-    .where(eq(userCredentials.userId, req.dbUser!.id));
-  res.json({ signedOut: true });
+  try {
+    await db
+      .update(userCredentials)
+      .set({ sessionVersion: sql`${userCredentials.sessionVersion} + 1`, updatedAt: new Date() })
+      .where(eq(userCredentials.userId, req.dbUser!.id));
+    res.json({ signedOut: true });
+  } catch (err) {
+    console.error('Logout-all failed:', err);
+    res.status(500).json({ error: 'Could not sign out other devices.' });
+  }
 });
 
 sessionRouter.post('/change-password', requireAuth, authAttemptLimiter, async (req: AuthRequest, res) => {
@@ -168,16 +179,21 @@ sessionRouter.post('/change-password', requireAuth, authAttemptLimiter, async (r
     res.status(400).json({ error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` });
     return;
   }
-  const [cred] = await db.select().from(userCredentials).where(eq(userCredentials.userId, req.dbUser!.id)).limit(1);
-  if (!cred || !(await verifyPassword(current, cred.passwordHash))) {
-    res.status(401).json({ error: 'Current password is incorrect.' });
-    return;
+  try {
+    const [cred] = await db.select().from(userCredentials).where(eq(userCredentials.userId, req.dbUser!.id)).limit(1);
+    if (!cred || !(await verifyPassword(current, cred.passwordHash))) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+    const [updated] = await db
+      .update(userCredentials)
+      .set({ passwordHash: await hashPassword(next), sessionVersion: sql`${userCredentials.sessionVersion} + 1`, updatedAt: new Date() })
+      .where(eq(userCredentials.id, cred.id))
+      .returning({ sessionVersion: userCredentials.sessionVersion });
+    // Other devices are signed out; this one gets a fresh token.
+    res.json({ token: signSessionToken(req.dbUser!.id, updated.sessionVersion) });
+  } catch (err) {
+    console.error('Change password failed:', err);
+    res.status(500).json({ error: 'Could not change the password.' });
   }
-  const [updated] = await db
-    .update(userCredentials)
-    .set({ passwordHash: await hashPassword(next), sessionVersion: cred.sessionVersion + 1, updatedAt: new Date() })
-    .where(eq(userCredentials.id, cred.id))
-    .returning({ sessionVersion: userCredentials.sessionVersion });
-  // Other devices are signed out; this one gets a fresh token.
-  res.json({ token: signSessionToken(req.dbUser!.id, updated.sessionVersion) });
 });

@@ -284,6 +284,13 @@ def build_prediction(ctx: FitContext, meta: dict) -> dict:
         return p["perfect"] + LOOSE_CREDIT * p["loose"]
 
     ranked = sorted(candidates, key=lambda so: -rank_score(so))
+    if not ranked:
+        # No size could be scored (e.g. no shared measurement with the chart): answer like the 'none' basis.
+        base["basis"] = "none"
+        base["needsProfile"] = True
+        base["explanation"] = ["We could not compare your measurements with this size chart. "
+                               "Add your chest, waist or hip measurement, or your usual size."]
+        return base
     best = ranked[0]
     runner = ranked[1] if len(ranked) > 1 else None
     base["recommendedSize"] = best["size"]
